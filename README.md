@@ -2,13 +2,18 @@
 
 AI-generated, AI-graded, proctored quizzes. Every student gets a different paper; login is by student ID (plus an emailed code if enabled).
 
-## Setup
+## Run locally
+Needs Node 20+ and Docker (or any Postgres).
 ```bash
-cp .env.example .env     # fill in values (Postgres URLs, keys; see below)
+git clone https://github.com/SarbajitPbappy/QuizTaker.git && cd QuizTaker
+git checkout claude/upbeat-pascal-f1r53v
+docker compose up -d                 # local Postgres
+cp .env.local.example .env           # then put your ANTHROPIC_API_KEY in .env
 npm install
-npx prisma migrate deploy
-npm run dev              # http://localhost:3000   (admin: /admin)
+npx prisma migrate deploy            # creates the tables
+npm run dev                          # http://localhost:3000  (admin: /admin, password from .env)
 ```
+With `SMTP_HOST` empty, login PINs and exam links are printed in the terminal running `npm run dev` instead of being emailed. For real email, see below.
 
 ### What you must provide (`.env`)
 | Variable | Purpose |
