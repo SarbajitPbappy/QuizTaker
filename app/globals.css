@@ -1,0 +1,23 @@
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6fb;color:#1b2133;line-height:1.5}
+.wrap{max-width:960px;margin:0 auto;padding:24px 16px}
+.card{background:#fff;border:1px solid #e3e7f1;border-radius:12px;padding:20px;margin-bottom:16px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+h1{font-size:1.5rem;margin:0 0 12px}h2{font-size:1.15rem;margin:0 0 10px}h3{font-size:1rem;margin:0 0 6px}
+input,textarea,select{width:100%;padding:10px 12px;border:1px solid #c9d0e0;border-radius:8px;font:inherit;background:#fff}
+textarea{min-height:120px;resize:vertical}
+label{display:block;font-weight:600;margin:12px 0 4px;font-size:.9rem}
+button,.btn{background:#3b5bdb;color:#fff;border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#2f4ac0}button:disabled{opacity:.5;cursor:not-allowed}
+button.sec{background:#e9edf8;color:#27325a}button.danger{background:#d6336c}button.small{padding:5px 10px;font-size:.85rem}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.row>*{flex:0 0 auto}.grow{flex:1 1 200px!important}
+.err{color:#c92a2a;margin:8px 0}.okmsg{color:#2b8a3e;margin:8px 0}.muted{color:#6b7391;font-size:.9rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{text-align:left;padding:8px;border-bottom:1px solid #edf0f7;vertical-align:top}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.78rem;background:#e9edf8}
+.pill.good{background:#d3f9d8;color:#1b6b2b}.pill.bad{background:#ffe3e3;color:#a61e1e}.pill.warn{background:#fff3bf;color:#8a6d00}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.tabs button{background:#e9edf8;color:#27325a}.tabs button.on{background:#3b5bdb;color:#fff}
+.timer{position:sticky;top:0;z-index:5;background:#1b2133;color:#fff;padding:10px 16px;display:flex;justify-content:space-between;font-weight:600}
+.q{margin-bottom:20px}.opt{display:flex;gap:8px;align-items:flex-start;padding:6px 0;font-weight:400;margin:0}.opt input{width:auto;margin-top:5px}
+.noselect,.noselect *{-webkit-user-select:none;user-select:none}.noselect textarea{-webkit-user-select:text;user-select:text}
+.overlay{position:fixed;inset:0;background:#1b2133;color:#fff;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+.watermark{position:fixed;inset:0;pointer-events:none;z-index:40;opacity:.09}
+@media print{body{display:none!important}}

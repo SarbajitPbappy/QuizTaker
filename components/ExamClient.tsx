@@ -1,0 +1,198 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type Q = { id: string; type: "mcq" | "short" | "long"; text: string; options?: string[]; marks: number };
+type Phase = "loading" | "rules" | "running" | "done" | "dq" | "kicked" | "error";
+
+export default function ExamClient({ attemptId }: { attemptId: string }) {
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [msg, setMsg] = useState("");
+  const [title, setTitle] = useState("");
+  const [qs, setQs] = useState<Q[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [left, setLeft] = useState(0);
+  const [strikes, setStrikes] = useState(0);
+  const [maxStrikes, setMaxStrikes] = useState(3);
+  const [autoDq, setAutoDq] = useState(false);
+  const [who, setWho] = useState({ studentId: "", name: "" });
+  const [away, setAway] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const ans = useRef(answers); ans.current = answers;
+  const phaseRef = useRef<Phase>("loading"); phaseRef.current = phase;
+  const dirty = useRef(false);
+  const lastLen = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    (async () => {
+      const r = await fetch(`/api/attempt/${attemptId}`);
+      const d = await r.json();
+      if (!d.ok) { setMsg(d.error); return setPhase(r.status === 401 ? "kicked" : "error"); }
+      setTitle(d.title); setWho(d.student); setStrikes(d.strikes); setMaxStrikes(d.maxStrikes); setAutoDq(d.autoDisqualify);
+      if (d.status === "disqualified") return setPhase("dq");
+      if (["submitted", "graded"].includes(d.status)) return setPhase("done");
+      setQs(d.questions); setAnswers(d.answers); setLeft(d.remainingSec); setPhase("rules");
+    })();
+  }, [attemptId]);
+
+  const report = useCallback(async (type: string, detail?: string) => {
+    if (phaseRef.current !== "running") return;
+    try {
+      const r = await fetch(`/api/attempt/${attemptId}/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, detail }) });
+      const d = await r.json();
+      if (r.status === 401) return setPhase("kicked");
+      if (d.ok) {
+        if (d.strikes > 0) { setStrikes(d.strikes); }
+        if (d.status === "disqualified") { setPhase("dq"); exitFs(); }
+        else if (["tab_hidden", "fullscreen_exit", "printscreen", "screenshot_shortcut", "devtools", "paste", "copy", "cut", "window_blur", "print"].includes(type))
+          setNotice(`Violation recorded: ${type.replace(/_/g, " ")} (${d.strikes}/${d.maxStrikes}).`);
+      }
+    } catch { /* offline: server logs a heartbeat gap */ }
+  }, [attemptId]);
+
+  const submit = useCallback(async (auto = false) => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const r = await fetch(`/api/attempt/${attemptId}/submit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers: ans.current }) });
+      const d = await r.json();
+      if (!d.ok) { setMsg(d.error); setSubmitting(false); return; }
+      exitFs(); setPhase("done");
+    } catch { setMsg("Network problem while submitting. Retrying…"); setSubmitting(false); if (auto) setTimeout(() => submit(true), 3000); }
+  }, [attemptId, submitting]);
+
+  async function begin() {
+    try { await document.documentElement.requestFullscreen(); } catch { /* proceed; will be logged below */ }
+    setPhase("running");
+    phaseRef.current = "running";
+    if (!document.fullscreenElement) report("fullscreen_denied");
+  }
+
+  // countdown (resynced from the server on every autosave)
+  useEffect(() => {
+    if (phase !== "running") return;
+    const t = setInterval(() => setLeft((l) => { if (l <= 1) { clearInterval(t); submit(true); return 0; } return l - 1; }), 1000);
+    return () => clearInterval(t);
+  }, [phase, submit]);
+
+  // autosave + heartbeat
+  useEffect(() => {
+    if (phase !== "running") return;
+    const t = setInterval(async () => {
+      try {
+        const r = await fetch(`/api/attempt/${attemptId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers: ans.current }) });
+        if (r.status === 401) return setPhase("kicked");
+        const d = await r.json();
+        if (d.ok) { setLeft(d.remainingSec); dirty.current = false; }
+      } catch { /* ignore */ }
+    }, 8000);
+    return () => clearInterval(t);
+  }, [phase, attemptId]);
+
+  // ---- anti-cheat listeners ----
+  useEffect(() => {
+    if (phase !== "running") return;
+    const on = (t: any, ev: string, fn: any, opt?: any) => { t.addEventListener(ev, fn, opt); return () => t.removeEventListener(ev, fn, opt); };
+    const offs: Array<() => void> = [];
+    offs.push(on(document, "visibilitychange", () => { if (document.hidden) { setAway(true); report("tab_hidden"); } }));
+    offs.push(on(window, "blur", () => { setAway(true); report("window_blur"); }));
+    offs.push(on(window, "focus", () => { if (!document.hidden && document.fullscreenElement) setAway(false); }));
+    offs.push(on(document, "fullscreenchange", () => {
+      if (!document.fullscreenElement) { setAway(true); report("fullscreen_exit"); } else if (!document.hidden) setAway(false);
+    }));
+    const block = (type: string) => (e: Event) => { e.preventDefault(); report(type); };
+    offs.push(on(document, "copy", block("copy")));
+    offs.push(on(document, "cut", block("cut")));
+    offs.push(on(document, "paste", block("paste")));
+    offs.push(on(document, "contextmenu", (e: Event) => { e.preventDefault(); report("contextmenu"); }));
+    offs.push(on(document, "dragstart", (e: Event) => e.preventDefault()));
+    offs.push(on(window, "beforeprint", () => report("print")));
+    offs.push(on(window, "beforeunload", (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; }));
+    offs.push(on(window, "keydown", (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      if (k === "f12" || (mod && e.shiftKey && ["i", "j", "c"].includes(k))) { e.preventDefault(); report("devtools", "devtools shortcut"); }
+      else if (e.metaKey && e.shiftKey && ["3", "4", "5", "s"].includes(k)) report("screenshot_shortcut", "meta+shift+" + k);
+      else if (mod && ["p", "s", "u", "a", "f", "c", "v", "x"].includes(k)) { e.preventDefault(); if (k === "p") report("print"); else report("shortcut_blocked", k); }
+    }, true));
+    offs.push(on(window, "keyup", (e: KeyboardEvent) => { if (e.key === "PrintScreen") { navigator.clipboard?.writeText("").catch(() => {}); report("printscreen"); } }, true));
+    // devtools docked-window heuristic: log only (too many false positives to punish)
+    const dt = setInterval(() => { if (window.outerWidth - window.innerWidth > 200 || window.outerHeight - window.innerHeight > 260) report("resize", "viewport shrink (possible devtools)"); }, 5000);
+    history.pushState(null, "", location.href);
+    offs.push(on(window, "popstate", () => { history.pushState(null, "", location.href); report("back_nav"); }));
+    return () => { offs.forEach((f) => f()); clearInterval(dt); };
+  }, [phase, report]);
+
+  function setAnswer(id: string, v: string) {
+    const prev = lastLen.current[id] ?? 0;
+    if (v.length - prev > 40) report("paste_burst", `${v.length - prev} chars at once in ${id}`);
+    lastLen.current[id] = v.length;
+    dirty.current = true;
+    setAnswers((a) => ({ ...a, [id]: v }));
+  }
+
+  if (phase === "loading") return <div className="wrap">Loading…</div>;
+  if (phase === "kicked") return <Msg title="Session ended" body="You were logged out (for example, you logged in from another device). Only one active session is allowed." />;
+  if (phase === "error") return <Msg title="Cannot open exam" body={msg} />;
+  if (phase === "dq") return <Msg title="Disqualified" body="Your attempt was closed because of repeated rule violations. Your teacher will review it." />;
+  if (phase === "done") return <Msg title="Submitted" body="Your answers have been submitted. Your teacher will share results." home />;
+
+  if (phase === "rules") return (
+    <div className="wrap" style={{ maxWidth: 640 }}>
+      <h1>{title}</h1>
+      <div className="card">
+        <h2>Before you begin</h2>
+        <ul>
+          <li>The exam runs in <b>full-screen</b>. Leaving full-screen, switching tabs/windows, copying, pasting, printing or taking screenshots is recorded as a violation.</li>
+          <li>You get <b>{maxStrikes} violations</b>{autoDq ? " — after that your attempt is closed automatically" : " — every violation is reviewed by your teacher and may lead to disqualification"}.</li>
+          <li>Your ID and name are watermarked on the page. Do not share or photograph the questions.</li>
+          <li>Your work autosaves. The timer is controlled by the server ({Math.floor(left / 60)} min left). The exam submits automatically at zero.</li>
+          <li>Only one login is allowed. Logging in elsewhere ends this session.</li>
+        </ul>
+        <button onClick={begin}>I understand — start in full-screen</button>
+      </div>
+    </div>
+  );
+
+  const mm = String(Math.floor(left / 60)).padStart(2, "0"), ss = String(left % 60).padStart(2, "0");
+  const wm = `<svg xmlns='http://www.w3.org/2000/svg' width='320' height='160'><text x='10' y='90' transform='rotate(-25 160 80)' font-size='18' fill='black' font-family='sans-serif'>${esc(who.studentId)} ${esc(who.name)}</text></svg>`;
+  return (
+    <div className="noselect">
+      <div className="watermark" style={{ backgroundImage: `url("data:image/svg+xml;utf8,${encodeURIComponent(wm)}")` }} />
+      <div className="timer"><span>{title}</span><span>Violations {strikes}/{maxStrikes} · {mm}:{ss}</span></div>
+      {away && (
+        <div className="overlay">
+          <h1>Exam paused from view</h1>
+          <p>Return to the exam window in full-screen. This was recorded.</p>
+          <button onClick={async () => { try { await document.documentElement.requestFullscreen(); setAway(false); } catch { setAway(false); } }}>Return to full-screen</button>
+        </div>
+      )}
+      <div className="wrap" style={{ filter: away ? "blur(20px)" : "none" }}>
+        {notice && <div className="card" style={{ background: "#fff3bf" }}>{notice}</div>}
+        {qs.map((q, i) => (
+          <div className="card q" key={q.id}>
+            <h3>Q{i + 1}. <span className="muted">[{q.marks} marks]</span></h3>
+            <div style={{ whiteSpace: "pre-wrap", marginBottom: 8 }}>{q.text}</div>
+            {q.type === "mcq" && q.options?.map((o) => (
+              <label className="opt" key={o}><input type="radio" name={q.id} checked={answers[q.id] === o} onChange={() => setAnswer(q.id, o)} />{o}</label>
+            ))}
+            {q.type !== "mcq" && (
+              <textarea value={answers[q.id] ?? ""} onChange={(e) => setAnswer(q.id, e.target.value)}
+                onPaste={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()} spellCheck={false} autoComplete="off"
+                style={{ minHeight: q.type === "long" ? 220 : 100 }} />
+            )}
+          </div>
+        ))}
+        {msg && <div className="err">{msg}</div>}
+        <button disabled={submitting} onClick={() => confirm("Submit your exam? You cannot change answers afterwards.") && submit()}>{submitting ? "Submitting & grading…" : "Submit exam"}</button>
+      </div>
+    </div>
+  );
+}
+
+const esc = (s: string) => s.replace(/[<>&'"]/g, "");
+function exitFs() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+function Msg({ title, body, home }: { title: string; body: string; home?: boolean }) {
+  return (<div className="wrap" style={{ maxWidth: 560 }}><div className="card"><h1>{title}</h1><p>{body}</p>{home && <a className="btn" href="/">Back to home</a>}</div></div>);
+}

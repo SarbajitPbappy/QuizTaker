@@ -1,0 +1,108 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+model Student {
+  id          String    @id @default(cuid())
+  studentId   String    @unique
+  name        String
+  email       String?
+  activeSession String?
+  createdAt   DateTime  @default(now())
+  attempts    Attempt[]
+  otps        Otp[]
+  invites     Invite[]
+}
+
+model Exam {
+  id            String    @id @default(cuid())
+  title         String
+  pattern       String
+  criteria      String
+  sourceText    String
+  durationMin   Int       @default(60)
+  totalMarks    Int       @default(100)
+  maxStrikes    Int       @default(3)
+  autoDisqualify Boolean  @default(false)
+  status        String    @default("draft") // draft | published | closed
+  accessToken   String    @unique
+  createdAt     DateTime  @default(now())
+  attempts      Attempt[]
+  invites       Invite[]
+}
+
+model Attempt {
+  id            String    @id @default(cuid())
+  examId        String
+  studentId     String
+  questionsJson String
+  answersJson   String    @default("{}")
+  status        String    @default("generated") // generated | in_progress | submitted | graded | disqualified
+  startedAt     DateTime?
+  submittedAt   DateTime?
+  lastSeenAt    DateTime?
+  strikes       Int       @default(0)
+  score         Float?
+  gradeJson     String?
+  feedback      String?
+  exam          Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student       Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  events        Event[]
+
+  @@unique([examId, studentId])
+}
+
+model Event {
+  id        String   @id @default(cuid())
+  attemptId String
+  type      String
+  detail    String?
+  strike    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  attempt   Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+}
+
+model Otp {
+  id        String   @id @default(cuid())
+  studentId String
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model MailLog {
+  id        String   @id @default(cuid())
+  toEmail   String
+  subject   String
+  kind      String
+  ok        Boolean
+  error     String?
+  createdAt DateTime @default(now())
+}
+
+model Invite {
+  id        String    @id @default(cuid())
+  examId    String
+  studentId String
+  email     String
+  state     String    @default("pending") // pending | sent | failed
+  error     String?
+  sentAt    DateTime?
+  exam      Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student   Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, studentId])
+}
