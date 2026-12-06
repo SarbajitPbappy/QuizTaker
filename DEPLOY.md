@@ -1,0 +1,35 @@
+# Deploy to Vercel (with Postgres)
+
+The build runs `prisma migrate deploy`, so the database tables are created/updated automatically on every deploy.
+
+## 1. Create the database (free)
+Use **Neon** (Vercel dashboard → Storage → Create → Neon, or neon.tech). You need two connection strings:
+- **Pooled** (host contains `-pooler`) → `DATABASE_URL`, and append `&pgbouncer=true`
+- **Direct** (no `-pooler`) → `DIRECT_URL`
+
+## 2. Import the project
+Vercel → Add New → Project → import `SarbajitPbappy/QuizTaker`.
+The code is on branch `claude/upbeat-pascal-f1r53v`: either merge it into your main branch, or set it as the **Production Branch** (Project → Settings → Git).
+
+## 3. Environment variables (Project → Settings → Environment Variables)
+| Name | Value |
+|---|---|
+| `DATABASE_URL` | pooled Postgres URL |
+| `DIRECT_URL` | direct Postgres URL |
+| `ADMIN_PASSWORD` | long admin password |
+| `SESSION_SECRET` | long random string (e.g. `openssl rand -base64 48`) |
+| `ANTHROPIC_API_KEY` | your Claude API key |
+| `APP_URL` | your final URL, e.g. `https://quiztaker.vercel.app` (no trailing slash) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP login of `bappy.cse0640.c@diu.edu.bd` (app password) |
+
+Optional: `MAIL_FROM`, `AI_MODEL`, `ALLOWED_EMAIL_DOMAIN`.
+
+## 4. Deploy, then verify
+1. Open `/admin`, log in, check **Settings**: it must say "SMTP is configured".
+2. Students → upload the student-list PDF.
+3. Create the exam, press **Generate unique papers for all students**, then **Publish**.
+4. Log in as a test student at `/` and take the exam end to end before the real session.
+
+## Notes
+- AI generation/grading calls can take 30–60 s. Routes request up to 300 s (`maxDuration`); this needs a plan/runtime that allows it (Vercel Fluid Compute, on by default for new projects). Always **pre-generate papers** before the exam so students never wait.
+- Local development needs a Postgres too: put a local/Neon URL in `.env`, run `npx prisma migrate deploy`, then `npm run dev`.

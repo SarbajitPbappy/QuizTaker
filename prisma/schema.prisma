@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL") // pooled connection (used at runtime on Vercel)
+  directUrl = env("DIRECT_URL")   // direct connection (used by migrations)
 }
 
 model Setting {
@@ -60,6 +61,7 @@ model Attempt {
   events        Event[]
 
   @@unique([examId, studentId])
+  @@index([studentId])
 }
 
 model Event {
@@ -70,6 +72,8 @@ model Event {
   strike    Boolean  @default(false)
   createdAt DateTime @default(now())
   attempt   Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId, createdAt])
 }
 
 model Otp {
@@ -82,6 +86,8 @@ model Otp {
   used      Boolean  @default(false)
   createdAt DateTime @default(now())
   student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId, createdAt])
 }
 
 model MailLog {
@@ -106,4 +112,12 @@ model Invite {
   student   Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@unique([examId, studentId])
+}
+
+model RateHit {
+  id        String   @id @default(cuid())
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
 }

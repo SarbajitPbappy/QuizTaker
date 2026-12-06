@@ -4,9 +4,9 @@ AI-generated, AI-graded, proctored quizzes. Every student gets a different paper
 
 ## Setup
 ```bash
-cp .env.example .env     # fill in values (see below)
+cp .env.example .env     # fill in values (Postgres URLs, keys; see below)
 npm install
-npx prisma db push
+npx prisma migrate deploy
 npm run dev              # http://localhost:3000   (admin: /admin)
 ```
 
@@ -18,7 +18,7 @@ npm run dev              # http://localhost:3000   (admin: /admin)
 | `ANTHROPIC_API_KEY` | Claude API key (question generation + grading). `AI_MODEL` defaults to `claude-opus-5-5` |
 | `APP_URL` | Public site URL used in emailed exam links |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP login of the sender mailbox. All mail is sent from `bappy.cse0640.c@diu.edu.bd` (`MAIL_FROM`, also editable in Admin → Settings). Use that mailbox's app password. Without `SMTP_HOST`, mail is only logged (dev mode). |
-| `DATABASE_URL` | SQLite file by default. For Postgres change `provider` in `prisma/schema.prisma` and set the URL. |
+| `DATABASE_URL`, `DIRECT_URL` | PostgreSQL (pooled / direct). See `DEPLOY.md` for the Vercel deployment steps. |
 
 ## Workflow
 1. **Settings** – toggle *Email enabled*. Off: ID-only login. On: students with an email get an emailed 6-digit code at login and an exam link; students without an email still log in by ID.
