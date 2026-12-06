@@ -20,7 +20,7 @@ With `SMTP_HOST` empty, login PINs and exam links are printed in the terminal ru
 |---|---|
 | `ADMIN_PASSWORD` | Password for `/admin` |
 | `SESSION_SECRET` | Long random string; signs cookies and hashes OTP codes |
-| `GEMINI_API_KEY` | Google Gemini API key (question generation + grading), from https://aistudio.google.com/apikey. `AI_MODEL` defaults to `gemini-2.5-flash` (`gemini-2.5-pro` is stronger for grading). A Google AI Pro subscription does not include API quota: the free API tier has low limits, so enable billing before the real exam. |
+| `GEMINI_API_KEY` | Google Gemini API key (question generation + grading), from https://aistudio.google.com/apikey. `AI_MODEL` defaults to `gemini-3.5-flash-lite` (try `gemini-3.5-flash` for stronger grading); if a model is retired the app falls back to others automatically. A Google AI Pro subscription does not include API quota: the free API tier has low limits, so enable billing before the real exam. |
 | `APP_URL` | Public site URL used in emailed exam links |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP login of the sender mailbox. All mail is sent from `bappy.cse0640.c@diu.edu.bd` (`MAIL_FROM`, also editable in Admin → Settings). Use that mailbox's app password. Without `SMTP_HOST`, mail is only logged (dev mode). |
 | `DATABASE_URL`, `DIRECT_URL` | PostgreSQL (pooled / direct). See `DEPLOY.md` for the Vercel deployment steps. |

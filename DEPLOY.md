@@ -22,7 +22,7 @@ The code is on branch `claude/upbeat-pascal-f1r53v`: either merge it into your m
 | `APP_URL` | your final URL, e.g. `https://quiztaker.vercel.app` (no trailing slash) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP login of `bappy.cse0640.c@diu.edu.bd` (app password) |
 
-Optional: `MAIL_FROM`, `AI_MODEL` (default `gemini-2.5-flash`; use `gemini-2.5-pro` for stricter grading), `ALLOWED_EMAIL_DOMAIN`.
+Optional: `MAIL_FROM`, `AI_MODEL` (default `gemini-3.5-flash-lite`; try `gemini-3.5-flash` for stricter grading), `ALLOWED_EMAIL_DOMAIN`.
 
 **Gemini quota:** a Google AI Pro subscription does not raise Gemini *API* limits. Without billing the API runs on the free tier, whose daily/per-minute limits are low and may not cover 50 papers plus grading in one go. Enable billing on the key's Google Cloud project (pay-per-use, cheap for this workload) before the real exam.
 

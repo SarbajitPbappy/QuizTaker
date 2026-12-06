@@ -1,7 +1,9 @@
 import { GoogleGenAI, FinishReason } from "@google/genai";
 import { z } from "zod";
 
-const MODEL = process.env.AI_MODEL || "gemini-2.5-flash";
+const MODEL = process.env.AI_MODEL || "gemini-3.5-flash-lite";
+// Tried in order if the configured model is retired / not available to this account (HTTP 404).
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
 
 let client: GoogleGenAI | null = null;
 function ai() {
@@ -33,23 +35,32 @@ async function callJson(system: string, cached: string, user: string, _effort: "
   // Stable material first so Gemini's implicit context caching can reuse it across students.
   const config = { systemInstruction: `${system}\n\n${cached}`, responseMimeType: "application/json", maxOutputTokens: maxTokens + 16000 };
   let res: any;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      res = await ai().models.generateContent({ model: MODEL, contents: user, config });
-      break;
-    } catch (e: any) {
-      const msg = String(e?.message ?? e);
-      const status = Number(e?.status ?? e?.code ?? 0);
-      if ((status === 429 || status === 503 || /RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded/i.test(msg)) && attempt < 3) {
-        await sleep(2000 * 2 ** attempt); // quota / overload: back off and retry
-        continue;
+  const models = [MODEL, ...FALLBACK_MODELS.filter((m) => m !== MODEL)];
+  let lastNotFound = "";
+  for (const model of models) {
+    let notFound = false;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await ai().models.generateContent({ model, contents: user, config });
+        break;
+      } catch (e: any) {
+        const msg = String(e?.message ?? e);
+        const status = Number(e?.status ?? e?.code ?? 0);
+        if (status === 404 || /NOT_FOUND|no longer available/i.test(msg)) { notFound = true; lastNotFound = msg; break; }
+        if ((status === 429 || status === 503 || /RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded/i.test(msg)) && attempt < 3) {
+          await sleep(2000 * 2 ** attempt); // quota / overload: back off and retry
+          continue;
+        }
+        if ((status === 400 && /API key/i.test(msg)) || status === 401 || status === 403)
+          throw new Error("Gemini rejected the API key. Check GEMINI_API_KEY (and that the Gemini API is enabled for it).");
+        if (status === 429) throw new Error("Gemini quota/rate limit reached. Wait a minute, enable billing for higher limits, or use a lighter model via AI_MODEL.");
+        throw e;
       }
-      if (status === 400 && /API key/i.test(msg) || status === 401 || status === 403)
-        throw new Error("Gemini rejected the API key. Check GEMINI_API_KEY (and that the Gemini API is enabled for it).");
-      if (status === 429) throw new Error("Gemini quota/rate limit reached. Wait a minute, enable billing for higher limits, or use a lighter model via AI_MODEL.");
-      throw e;
     }
+    if (!notFound) break;
+    res = undefined;
   }
+  if (!res) throw new Error("No available Gemini model. Set AI_MODEL to a current model id (see ai.google.dev/gemini-api/docs/models). Last error: " + lastNotFound.slice(0, 200));
   const block = res.promptFeedback?.blockReason;
   if (block) throw new Error("The AI declined this request (" + block + ")");
   const reason = res.candidates?.[0]?.finishReason;
