@@ -10,7 +10,7 @@
     "db:migrate": "prisma migrate deploy"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
+    "@google/genai": "^3.7.0",
     "@prisma/client": "^6.19.3",
     "jszip": "^3.10.2",
     "next": "^15.5.29",

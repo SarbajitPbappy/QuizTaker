@@ -1,12 +1,16 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, FinishReason } from "@google/genai";
 import { z } from "zod";
 
-const MODEL = process.env.AI_MODEL || "claude-opus-5-5";
+const MODEL = process.env.AI_MODEL || "gemini-2.5-flash";
 
-let client: Anthropic | null = null;
+let client: GoogleGenAI | null = null;
 function ai() {
-  return (client ??= new Anthropic());
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) throw new Error("AI is not configured: set GEMINI_API_KEY on the server.");
+  return (client ??= new GoogleGenAI({ apiKey }));
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const QuestionSchema = z.object({
   id: z.string(),
@@ -25,34 +29,33 @@ const GradeSchema = z.object({
   overall_feedback: z.string(),
 });
 
-async function callJson(system: string, cached: string, user: string, effort: "low" | "medium" | "high", maxTokens: number): Promise<unknown> {
-  const params: any = {
-    model: MODEL,
-    max_tokens: maxTokens,
-    thinking: { type: "adaptive" },
-    output_config: { effort },
-    system: [
-      { type: "text", text: system },
-      // Source material is identical for every student, so cache it.
-      { type: "text", text: cached, cache_control: { type: "ephemeral" } },
-    ],
-    messages: [{ role: "user", content: user }],
-  };
+async function callJson(system: string, cached: string, user: string, _effort: "low" | "medium" | "high", maxTokens: number): Promise<unknown> {
+  // Stable material first so Gemini's implicit context caching can reuse it across students.
+  const config = { systemInstruction: `${system}\n\n${cached}`, responseMimeType: "application/json", maxOutputTokens: maxTokens + 16000 };
   let res: any;
-  try {
-  if (process.env.AI_USE_FALLBACKS === "false") {
-    res = await ai().messages.stream(params).finalMessage();
-  } else {
-    res = await (ai().beta.messages as any).stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }).finalMessage();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await ai().models.generateContent({ model: MODEL, contents: user, config });
+      break;
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      const status = Number(e?.status ?? e?.code ?? 0);
+      if ((status === 429 || status === 503 || /RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded/i.test(msg)) && attempt < 3) {
+        await sleep(2000 * 2 ** attempt); // quota / overload: back off and retry
+        continue;
+      }
+      if (status === 400 && /API key/i.test(msg) || status === 401 || status === 403)
+        throw new Error("Gemini rejected the API key. Check GEMINI_API_KEY (and that the Gemini API is enabled for it).");
+      if (status === 429) throw new Error("Gemini quota/rate limit reached. Wait a minute, enable billing for higher limits, or use a lighter model via AI_MODEL.");
+      throw e;
+    }
   }
-  } catch (e: any) {
-    if (/authentication|api[_ ]?key|401/i.test(String(e?.message))) throw new Error("AI is not configured: set ANTHROPIC_API_KEY on the server.");
-    throw e;
-  }
-  if (res.stop_reason === "refusal") throw new Error("The AI declined this request (" + (res.stop_details?.category ?? "policy") + ")");
-  if (res.stop_reason === "max_tokens") throw new Error("AI output was cut off; try fewer/shorter questions");
-  const text = res.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-  return extractJson(text);
+  const block = res.promptFeedback?.blockReason;
+  if (block) throw new Error("The AI declined this request (" + block + ")");
+  const reason = res.candidates?.[0]?.finishReason;
+  if (reason === FinishReason.MAX_TOKENS) throw new Error("AI output was cut off; try fewer/shorter questions");
+  if (reason && reason !== FinishReason.STOP) throw new Error("The AI stopped early (" + reason + ")");
+  return extractJson(res.text ?? "");
 }
 
 export function extractJson(text: string): unknown {

@@ -18,11 +18,13 @@ The code is on branch `claude/upbeat-pascal-f1r53v`: either merge it into your m
 | `DIRECT_URL` | direct Postgres URL |
 | `ADMIN_PASSWORD` | long admin password |
 | `SESSION_SECRET` | long random string (e.g. `openssl rand -base64 48`) |
-| `ANTHROPIC_API_KEY` | your Claude API key |
+| `GEMINI_API_KEY` | Gemini API key from https://aistudio.google.com/apikey |
 | `APP_URL` | your final URL, e.g. `https://quiztaker.vercel.app` (no trailing slash) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP login of `bappy.cse0640.c@diu.edu.bd` (app password) |
 
-Optional: `MAIL_FROM`, `AI_MODEL`, `ALLOWED_EMAIL_DOMAIN`.
+Optional: `MAIL_FROM`, `AI_MODEL` (default `gemini-2.5-flash`; use `gemini-2.5-pro` for stricter grading), `ALLOWED_EMAIL_DOMAIN`.
+
+**Gemini quota:** a Google AI Pro subscription does not raise Gemini *API* limits. Without billing the API runs on the free tier, whose daily/per-minute limits are low and may not cover 50 papers plus grading in one go. Enable billing on the key's Google Cloud project (pay-per-use, cheap for this workload) before the real exam.
 
 ## 4. Deploy, then verify
 1. Open `/admin`, log in, check **Settings**: it must say "SMTP is configured".
