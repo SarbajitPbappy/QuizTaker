@@ -1,8 +1,8 @@
 import * as XLSX from "xlsx";
 import { db } from "./db";
 import { onEmailChanged } from "./invites";
+import { isAllowedEmail, normEmail, EMAIL_RULE } from "./email";
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function pick(row: Record<string, any>, names: string[]): string {
   for (const k of Object.keys(row)) {
@@ -10,6 +10,21 @@ function pick(row: Record<string, any>, names: string[]): string {
     if (names.includes(norm)) return String(row[k] ?? "").trim();
   }
   return "";
+}
+
+/** Student list printed from the DIU teacher portal: lines like "263-10-051Udita Banik". */
+export async function parseRosterPdf(buf: Buffer): Promise<{ rows: RosterRow[]; errors: string[] }> {
+  const pdf = (await import("pdf-parse/lib/pdf-parse.js" as any)).default;
+  const text: string = (await pdf(buf)).text;
+  const rows: RosterRow[] = [];
+  const seen = new Set<string>();
+  for (const line of text.split("\n")) {
+    const m = line.trim().match(/^(\d{3}-\d{2}-\d{3,4})\s*([A-Za-z][^\d]*?)\s*$/);
+    if (!m || seen.has(m[1])) continue;
+    seen.add(m[1]);
+    rows.push({ studentId: m[1], name: m[2].replace(/\s+/g, " "), email: null });
+  }
+  return { rows, errors: rows.length ? [] : ["No 'ID Name' lines found in the PDF"] };
 }
 
 export type RosterRow = { studentId: string; name: string; email: string | null };
@@ -24,10 +39,10 @@ export function parseRoster(buf: Buffer): { rows: RosterRow[]; errors: string[] 
   json.forEach((r, i) => {
     const studentId = pick(r, ["id", "studentid", "studentno", "roll", "rollno"]);
     const name = pick(r, ["name", "studentname", "fullname"]);
-    const email = pick(r, ["email", "emailaddress", "mail"]).toLowerCase();
+    const email = normEmail(pick(r, ["email", "emailaddress", "mail"]));
     if (!studentId || !name) return errors.push(`Row ${i + 2}: id and name are required`);
     if (seen.has(studentId)) return errors.push(`Row ${i + 2}: duplicate id ${studentId}`);
-    if (email && !EMAIL_RE.test(email)) return errors.push(`Row ${i + 2}: invalid email "${email}"`);
+    if (email && !isAllowedEmail(email)) return errors.push(`Row ${i + 2}: "${email}" rejected. ${EMAIL_RULE}`);
     seen.add(studentId);
     rows.push({ studentId, name, email: email || null });
   });
@@ -52,5 +67,3 @@ export async function importRoster(rows: RosterRow[]) {
   }
   return { created, updated, emailChanged };
 }
-
-export { EMAIL_RE };

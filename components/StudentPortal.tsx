@@ -9,9 +9,10 @@ async function api(url: string, body?: object) {
 }
 
 export default function StudentPortal({ token }: { token?: string }) {
-  const [step, setStep] = useState<"loading" | "id" | "otp" | "home">("loading");
+  const [step, setStep] = useState<"loading" | "id" | "email" | "otp" | "home">("loading");
   const [studentId, setStudentId] = useState("");
   const [code, setCode] = useState("");
+  const [email, setEmail] = useState("");
   const [hint, setHint] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,9 +28,10 @@ export default function StudentPortal({ token }: { token?: string }) {
 
   async function login(e: React.FormEvent) {
     e.preventDefault(); setErr(""); setBusy(true);
-    const r = await api("/api/student/login", { studentId });
+    const r = await api("/api/student/login", { studentId, ...(step === "email" ? { email } : {}) });
     setBusy(false);
     if (!r.ok) return setErr(r.error);
+    if (r.needEmail) return setStep("email");
     if (r.otpRequired) { setHint(r.emailHint); setStep("otp"); } else await loadHome();
   }
   async function verify(e: React.FormEvent) {
@@ -61,10 +63,23 @@ export default function StudentPortal({ token }: { token?: string }) {
           <div style={{ marginTop: 14 }}><button disabled={busy}>{busy ? "Please wait…" : "Continue"}</button></div>
         </form>
       )}
+      {step === "email" && (
+        <form className="card" onSubmit={login}>
+          <h2>Register your university email</h2>
+          <p className="muted">First time here. Enter your <b>@diu.edu.bd</b> email. We will send a temporary PIN to confirm it; the email is then saved for future logins.</p>
+          <label htmlFor="em">Email</label>
+          <input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="yourname@diu.edu.bd" autoFocus required />
+          {err && <div className="err">{err}</div>}
+          <div className="row" style={{ marginTop: 14 }}>
+            <button disabled={busy}>{busy ? "Sending…" : "Send PIN"}</button>
+            <button type="button" className="sec" onClick={() => { setStep("id"); setErr(""); }}>Back</button>
+          </div>
+        </form>
+      )}
       {step === "otp" && (
         <form className="card" onSubmit={verify}>
-          <h2>Enter the code we emailed you</h2>
-          <p className="muted">A 6-digit code was sent to {hint}. It expires in 10 minutes.</p>
+          <h2>Enter the PIN we emailed you</h2>
+          <p className="muted">A 6-digit temporary PIN was sent to {hint}. It expires in 10 minutes.</p>
           <input inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} autoFocus placeholder="000000" required />
           {err && <div className="err">{err}</div>}
           <div className="row" style={{ marginTop: 14 }}>

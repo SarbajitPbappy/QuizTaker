@@ -18,6 +18,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   const [away, setAway] = useState(false);
   const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
 
   const ans = useRef(answers); ans.current = answers;
   const phaseRef = useRef<Phase>("loading"); phaseRef.current = phase;
@@ -124,9 +125,9 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     return () => { offs.forEach((f) => f()); clearInterval(dt); };
   }, [phase, report]);
 
-  function setAnswer(id: string, v: string) {
+  function setAnswer(id: string, v: string, text = false) {
     const prev = lastLen.current[id] ?? 0;
-    if (v.length - prev > 40) report("paste_burst", `${v.length - prev} chars at once in ${id}`);
+    if (text && v.length - prev > 40) report("paste_burst", `${v.length - prev} chars at once in ${id}`);
     lastLen.current[id] = v.length;
     dirty.current = true;
     setAnswers((a) => ({ ...a, [id]: v }));
@@ -168,6 +169,13 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
           <button onClick={async () => { try { await document.documentElement.requestFullscreen(); setAway(false); } catch { setAway(false); } }}>Return to full-screen</button>
         </div>
       )}
+      {confirmSubmit && (
+        <div className="overlay" style={{ zIndex: 60 }}>
+          <h1>Submit your exam?</h1>
+          <p>You cannot change answers afterwards.</p>
+          <div className="row"><button onClick={() => { setConfirmSubmit(false); submit(); }}>Yes, submit</button><button className="sec" onClick={() => setConfirmSubmit(false)}>Keep working</button></div>
+        </div>
+      )}
       <div className="wrap" style={{ filter: away ? "blur(20px)" : "none" }}>
         {notice && <div className="card" style={{ background: "#fff3bf" }}>{notice}</div>}
         {qs.map((q, i) => (
@@ -178,14 +186,14 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
               <label className="opt" key={o}><input type="radio" name={q.id} checked={answers[q.id] === o} onChange={() => setAnswer(q.id, o)} />{o}</label>
             ))}
             {q.type !== "mcq" && (
-              <textarea value={answers[q.id] ?? ""} onChange={(e) => setAnswer(q.id, e.target.value)}
+              <textarea value={answers[q.id] ?? ""} onChange={(e) => setAnswer(q.id, e.target.value, true)}
                 onPaste={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()} spellCheck={false} autoComplete="off"
                 style={{ minHeight: q.type === "long" ? 220 : 100 }} />
             )}
           </div>
         ))}
         {msg && <div className="err">{msg}</div>}
-        <button disabled={submitting} onClick={() => confirm("Submit your exam? You cannot change answers afterwards.") && submit()}>{submitting ? "Submitting & grading…" : "Submit exam"}</button>
+        <button disabled={submitting} onClick={() => setConfirmSubmit(true)}>{submitting ? "Submitting & grading…" : "Submit exam"}</button>
       </div>
     </div>
   );

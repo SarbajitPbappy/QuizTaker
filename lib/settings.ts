@@ -12,7 +12,7 @@ export async function getSettings(): Promise<AppSettings> {
   const rows = await db.setting.findMany();
   const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return {
-    emailEnabled: m.emailEnabled === "true",
+    emailEnabled: m.emailEnabled === undefined ? true : m.emailEnabled === "true",
     mailFrom: m.mailFrom || process.env.MAIL_FROM || DEFAULT_MAIL_FROM,
     appUrl: (m.appUrl || process.env.APP_URL || "http://localhost:3000").replace(/\/+$/, ""),
   };

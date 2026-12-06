@@ -14,7 +14,8 @@ export async function extractText(name: string, buf: Buffer): Promise<string> {
   const lower = name.toLowerCase();
   if (lower.endsWith(".pdf")) {
     const pdf = (await import("pdf-parse/lib/pdf-parse.js" as any)).default;
-    return (await pdf(buf)).text;
+    try { return (await pdf(buf)).text; }
+    catch (e: any) { throw new Error(`Could not read ${name} (${e?.message ?? "bad PDF"}). Re-export it as a normal PDF or paste its text instead.`); }
   }
   if (lower.endsWith(".pptx")) {
     const zip = await JSZip.loadAsync(buf);

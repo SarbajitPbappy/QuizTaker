@@ -16,6 +16,11 @@ export async function POST(req: Request) {
       return fail("Invalid code", 401);
     }
     await db.otp.update({ where: { id: otp.id }, data: { used: true } });
+    if (!st.email && otp.email) {
+      // PIN proved ownership of the mailbox: keep the email for all future logins.
+      try { await db.student.update({ where: { id: st.id }, data: { email: otp.email } }); }
+      catch { return fail("This email was just registered by another student.", 409); }
+    }
     await startStudentSession(st.id);
     return ok({ name: st.name });
   } catch (e) { return handle(e); }

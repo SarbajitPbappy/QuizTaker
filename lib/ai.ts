@@ -66,7 +66,7 @@ Each student gets a DIFFERENT paper: same structure, marks distribution and diff
 Respond with ONLY a JSON object: {"questions":[{"id":"q1","type":"mcq|short|long","text":"...","options":["..",".."] (mcq only, 4 options),"marks":<number>,"answerKey":"model answer / correct option text","rubric":"how to award partial marks"}]}.
 The sum of all marks MUST equal the requested total. Answer keys and rubrics are confidential and are never shown to students.`;
 
-export async function generateQuestions(exam: ExamForAi, variant: { seed: string; index: number }): Promise<Question[]> {
+export async function generateQuestions(exam: ExamForAi, variant: { seed: string; index: number; avoid?: string[] }): Promise<Question[]> {
   const cached = `# SOURCE MATERIAL\n${exam.sourceText}`;
   const user = `Exam title: ${exam.title}
 Total marks: ${exam.totalMarks}
@@ -75,6 +75,7 @@ Total marks: ${exam.totalMarks}
 ${exam.pattern}
 
 Variant number: ${variant.index} (seed ${variant.seed}). Make this paper distinct from other variants by choosing different topics/examples/numbers from the sources.
+${variant.avoid?.length ? `\nQuestions ALREADY USED on other students' papers. Do not repeat or closely paraphrase any of them; cover other material, scenarios, numbers or angles:\n${variant.avoid.map((t, i) => `${i + 1}. ${t}`).join("\n")}\n` : ""}
 Return the JSON now.`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const raw = await callJson(GEN_SYSTEM, cached, user, "medium", 16000);
@@ -103,20 +104,39 @@ Never award more than a question's maximum marks. Respond with ONLY JSON: {"grad
 
 export async function gradeAttempt(exam: ExamForAi & { criteria: string }, questions: Question[], answers: Record<string, string>) {
   const cached = `# EXAMINER'S EVALUATION CRITERIA\n${exam.criteria}`;
+  // MCQs are graded exactly on the server (cheaper, deterministic, nothing crafted reaches the AI).
+  const norm = (x: string) => x.trim().toLowerCase().replace(/\s+/g, " ");
+  const mcq = questions.filter((q) => q.type === "mcq");
+  const written = questions.filter((q) => q.type !== "mcq");
+  const mcqGrades = mcq.map((q) => {
+    const right = norm(String(answers[q.id] ?? "")) === norm(q.answerKey);
+    return { id: q.id, marks: right ? q.marks : 0, max: q.marks, comment: right ? "Correct" : "Incorrect" };
+  });
+  let aiGrades: { id: string; marks: number; max: number; comment: string }[] = [];
+  let overall = "";
+  if (written.length) {
+    const r = await gradeWritten(exam, written, answers);
+    aiGrades = r.grades; overall = r.overall;
+  }
+  const grades = questions.map((q) => [...mcqGrades, ...aiGrades].find((g) => g.id === q.id)!);
+  const score = Math.round(grades.reduce((a, g) => a + g.marks, 0) * 100) / 100;
+  return { grades, score, feedback: overall || `Score ${score}/${exam.totalMarks}` };
+}
+
+async function gradeWritten(exam: ExamForAi & { criteria: string }, questions: Question[], answers: Record<string, string>) {
+  const cached = `# EXAMINER'S EVALUATION CRITERIA\n${exam.criteria}`;
   const payload = questions.map((q) => ({
     id: q.id, type: q.type, question: q.text, options: q.options, max_marks: q.marks,
     answer_key: q.answerKey, rubric: q.rubric, student_answer: String(answers[q.id] ?? "").slice(0, 8000),
   }));
   const raw = await callJson(GRADE_SYSTEM, cached, `<submission>\n${JSON.stringify(payload, null, 1)}\n</submission>\nReturn the JSON now.`, "medium", 16000);
   const parsed = GradeSchema.parse(raw);
-  const max = new Map(questions.map((q) => [q.id, q.marks]));
   const grades = questions.map((q) => {
     const g = parsed.grades.find((x) => x.id === q.id);
-    const m = Math.min(Math.max(g?.marks ?? 0, 0), max.get(q.id)!);
+    const m = Math.min(Math.max(g?.marks ?? 0, 0), q.marks);
     return { id: q.id, marks: Math.round(m * 100) / 100, max: q.marks, comment: g?.comment ?? "" };
   });
-  const score = Math.round(grades.reduce((a, g) => a + g.marks, 0) * 100) / 100;
-  return { grades, score, feedback: parsed.overall_feedback };
+  return { grades, overall: parsed.overall_feedback };
 }
 
 export function stripSecrets(qs: Question[]) {

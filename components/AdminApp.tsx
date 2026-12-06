@@ -56,7 +56,7 @@ function Settings() {
       <div className="card">
         <h2>Email</h2>
         <label className="opt"><input type="checkbox" checked={s.emailEnabled} onChange={(e) => save({ emailEnabled: e.target.checked })} />
-          <span><b>Email enabled</b> — sends exam links to students who have an email, and requires an emailed code at login for them. When off, everyone logs in with ID only.</span></label>
+          <span><b>Email enabled</b> — sends exam links to students who have an email, and students must register a @diu.edu.bd email on first login and receive an emailed PIN at every login. When off, everyone logs in with ID only.</span></label>
         <label>Sender address (all mail is sent from here)</label>
         <div className="row"><input className="grow" defaultValue={s.mailFrom} id="from" /><button onClick={() => save({ mailFrom: (document.getElementById("from") as HTMLInputElement).value })}>Save</button></div>
         <label>Public site URL (used in exam links)</label>
@@ -94,8 +94,8 @@ function Students() {
   return (
     <div className="card">
       <h2>Students ({list.length})</h2>
-      <p className="muted">Upload CSV or XLSX with columns: <code>id, name, email</code> (email optional). Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
-      <input type="file" accept=".csv,.xlsx,.xls" onChange={upload} />
+      <p className="muted">Upload the teacher-portal student list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd). Students without an email register it themselves at first login. Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
+      <input type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={upload} />
       {msg && <div className="muted" style={{ margin: "8px 0" }}>{msg}</div>}
       <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th /></tr></thead><tbody>
         {list.map((s) => <tr key={s.id}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}</td>
@@ -189,7 +189,9 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
             <td><button className="sec small" disabled={busy} onClick={() => run("Resend", () => api(`/api/admin/exams/${id}/invites`, { json: { studentId: i.studentId } }))}>Resend</button></td></tr>)}
         </tbody></table>
       </div>
-      <div className="card"><h2>Results</h2>
+      <div className="card"><div className="row" style={{ justifyContent: "space-between" }}><h2>Results</h2>
+        <a className="btn" href={`/api/admin/exams/${id}/report`}>Download PDF (ID, name, email, marks)</a>
+        <button disabled={busy} onClick={() => run("Grade all ungraded", () => api(`/api/admin/exams/${id}/grade`, { json: {} }))}>Grade all ungraded</button></div>
         <table><thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Score</th><th>Violations</th><th /></tr></thead><tbody>
           {results.map((a) => <tr key={a.id}><td>{a.studentId}</td><td>{a.name}</td>
             <td><span className={"pill " + (a.status === "disqualified" ? "bad" : a.status === "graded" ? "good" : "")}>{a.status}</span></td>

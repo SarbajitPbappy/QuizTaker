@@ -22,9 +22,9 @@ npm run dev              # http://localhost:3000   (admin: /admin)
 
 ## Workflow
 1. **Settings** – toggle *Email enabled*. Off: ID-only login. On: students with an email get an emailed 6-digit code at login and an exam link; students without an email still log in by ID.
-2. **Students** – upload CSV/XLSX with columns `id,name,email` (email optional). Adding or changing an email later (re-upload or *Edit email*) automatically sends the link of every published exam to the new address.
+2. **Students** – upload the teacher-portal student-list **PDF** (lines like `263-10-051 Name`) or a CSV/XLSX with `id,name,email`. Students without an email register one themselves at first login: ID → enter a `@diu.edu.bd` email → temporary PIN sent there → email saved permanently (only after the PIN is verified). Later logins send the PIN to the saved email. Admin can edit/clear an email; a new or changed email automatically gets the link of every published exam. Emails not ending in `@diu.edu.bd` are rejected everywhere (`ALLOWED_EMAIL_DOMAIN`).
 3. **Exams** – upload slides/PDF/DOCX, describe the pattern, marks distribution and evaluation criteria. *Generate unique papers* pre-generates a different paper per student (otherwise generated on first start). *Publish* emails the link to every student with an email.
-4. **Results** – AI grade per question, feedback, proctoring timeline; override score, re-grade, disqualify/reinstate, allow retake.
+4. **Results** – MCQs graded exactly on the server, written answers by AI; feedback, proctoring timeline; override score, re-grade, *Grade all ungraded*, disqualify/reinstate, allow retake. **Download PDF** lists every student who attempted: ID, name, email, marks. Attempts left open past the deadline are auto-closed using the last autosave.
 
 ## Anti-cheating
 Per-student papers · answer keys never sent to the browser · server-side timer · single active session per student · fullscreen enforcement · tab/window-switch detection · copy/cut/paste/context-menu/print blocking · PrintScreen / screenshot-shortcut / DevTools-shortcut detection · content blurred when the window loses focus · per-student watermark · paste-burst detection · violation strikes with optional auto-disqualify · full event log.

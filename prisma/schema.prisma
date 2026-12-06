@@ -16,7 +16,7 @@ model Student {
   id          String    @id @default(cuid())
   studentId   String    @unique
   name        String
-  email       String?
+  email       String?   @unique
   activeSession String?
   createdAt   DateTime  @default(now())
   attempts    Attempt[]
@@ -76,6 +76,7 @@ model Otp {
   id        String   @id @default(cuid())
   studentId String
   codeHash  String
+  email     String?
   expiresAt DateTime
   attempts  Int      @default(0)
   used      Boolean  @default(false)

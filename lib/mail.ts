@@ -41,8 +41,8 @@ export async function sendMail(to: string, subject: string, text: string, kind: 
 export async function sendOtpMail(to: string, name: string, code: string) {
   return sendMail(
     to,
-    "Your quiz login code",
-    `Hello ${name},\n\nYour one-time login code is: ${code}\n\nIt expires in 10 minutes. If you did not request it, ignore this email.\n`,
+    "Your quiz login PIN",
+    `Hello ${name},\n\nYour temporary login PIN is: ${code}\n\nIt expires in 10 minutes. If you did not request it, ignore this email.\n`,
     "otp",
   );
 }

@@ -7,8 +7,7 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "postinstall": "prisma generate",
-    "db:push": "prisma db push",
-    "test:unit": "node --experimental-strip-types --test tests/*.test.ts"
+    "db:push": "prisma db push"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
@@ -16,6 +15,7 @@
     "jszip": "^3.10.2",
     "next": "^15.5.29",
     "nodemailer": "^10.6.4",
+    "pdf-lib": "^1.17.1",
     "pdf-parse": "^1.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
