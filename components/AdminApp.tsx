@@ -164,7 +164,7 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
   if (!d) return null;
   const e = d.exam;
   const link = `${typeof window !== "undefined" ? window.location.origin : ""}/exam/${e.accessToken}`;
-  async function run(label: string, fn: () => Promise<any>) { setBusy(true); setMsg(label + "…"); const r = await fn(); setBusy(false); setMsg(r.ok ? label + ": done. " + (r.result ? JSON.stringify(r.result) : r.generated !== undefined ? `generated ${r.generated}, skipped ${r.skipped}, errors: ${r.errors.join("; ") || "none"}` : r.invites ? JSON.stringify(r.invites) : "") : r.error); load(); }
+  async function run(label: string, fn: () => Promise<any>) { setBusy(true); setMsg(label + "…"); const r = await fn(); setBusy(false); setMsg(r.ok ? (r.errors?.length ? label + ": PROBLEM. " : label + ": done. ") + (r.result ? JSON.stringify(r.result) : r.generated !== undefined ? `generated ${r.generated}, already had ${r.skipped}, still missing ${r.remaining}. ${r.errors.join("; ") || ""}` : r.invites ? JSON.stringify(r.invites) : "") : r.error); load(); }
   if (view) return <AttemptView id={view} back={() => { setView(null); load(); }} total={e.totalMarks} />;
   return (
     <>

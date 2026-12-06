@@ -39,10 +39,15 @@ async function callJson(system: string, cached: string, user: string, effort: "l
     messages: [{ role: "user", content: user }],
   };
   let res: any;
+  try {
   if (process.env.AI_USE_FALLBACKS === "false") {
     res = await ai().messages.stream(params).finalMessage();
   } else {
     res = await (ai().beta.messages as any).stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }).finalMessage();
+  }
+  } catch (e: any) {
+    if (/authentication|api[_ ]?key|401/i.test(String(e?.message))) throw new Error("AI is not configured: set ANTHROPIC_API_KEY on the server.");
+    throw e;
   }
   if (res.stop_reason === "refusal") throw new Error("The AI declined this request (" + (res.stop_details?.category ?? "policy") + ")");
   if (res.stop_reason === "max_tokens") throw new Error("AI output was cut off; try fewer/shorter questions");
