@@ -52,6 +52,7 @@ model Attempt {
   startedAt     DateTime?
   submittedAt   DateTime?
   lastSeenAt    DateTime?
+  lastStrikeAt  DateTime?
   strikes       Int       @default(0)
   score         Float?
   gradeJson     String?

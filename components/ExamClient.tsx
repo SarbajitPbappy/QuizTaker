@@ -19,16 +19,21 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [envMsg, setEnvMsg] = useState("");
+  const [stamp, setStamp] = useState(() => new Date());
 
   const ans = useRef(answers); ans.current = answers;
   const phaseRef = useRef<Phase>("loading"); phaseRef.current = phase;
   const dirty = useRef(false);
   const lastLen = useRef<Record<string, number>>({});
+  const sticky = useRef(false); // screenshot-style events keep content hidden until the student clicks "Return"
+  const dupTab = useRef(false); // set when the same attempt is already open in another tab
 
   useEffect(() => {
     (async () => {
       const r = await fetch(`/api/attempt/${attemptId}`);
       const d = await r.json();
+      if (dupTab.current) return; // this tab was already refused; never let the page load override that
       if (!d.ok) { setMsg(d.error); return setPhase(r.status === 401 ? "kicked" : "error"); }
       setTitle(d.title); setWho(d.student); setStrikes(d.strikes); setMaxStrikes(d.maxStrikes); setAutoDq(d.autoDisqualify);
       if (d.status === "disqualified") return setPhase("dq");
@@ -46,7 +51,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
       if (d.ok) {
         if (d.strikes > 0) { setStrikes(d.strikes); }
         if (d.status === "disqualified") { setPhase("dq"); exitFs(); }
-        else if (["tab_hidden", "fullscreen_exit", "printscreen", "screenshot_shortcut", "devtools", "paste", "copy", "cut", "window_blur", "print"].includes(type))
+        else if (["tab_hidden", "fullscreen_exit", "printscreen", "screenshot_shortcut", "devtools", "paste", "copy", "cut", "window_blur", "print", "multi_monitor"].includes(type))
           setNotice(`Violation recorded: ${type.replace(/_/g, " ")} (${d.strikes}/${d.maxStrikes}).`);
       }
     } catch { /* offline: server logs a heartbeat gap */ }
@@ -64,11 +69,31 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   }, [attemptId, submitting]);
 
   async function begin() {
+    if (dupTab.current) return;
+    const problem = envProblem();
+    if (problem) { setEnvMsg(problem); return; }
+    setEnvMsg("");
     try { await document.documentElement.requestFullscreen(); } catch { /* proceed; will be logged below */ }
     setPhase("running");
     phaseRef.current = "running";
     if (!document.fullscreenElement) report("fullscreen_denied");
+    report("session_start", `${navigator.platform} | ${screen.width}x${screen.height} | ${navigator.userAgent}`.slice(0, 290));
   }
+
+  // The same attempt must not be open in two tabs/windows.
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const ch = new BroadcastChannel(`quiz-${attemptId}`);
+    ch.onmessage = (m) => {
+      if (m.data === "hello" && phaseRef.current === "running") { ch.postMessage("here"); report("second_tab", "exam opened in another tab"); }
+      if (m.data === "here" && phaseRef.current !== "running") { dupTab.current = true; setMsg("This exam is already open in another tab or window. Close this one."); setPhase("error"); }
+    };
+    ch.postMessage("hello");
+    return () => ch.close();
+  }, [attemptId, report]);
+
+  // refresh the watermark timestamp (makes leaked photos traceable to a moment)
+  useEffect(() => { const t = setInterval(() => setStamp(new Date()), 15000); return () => clearInterval(t); }, []);
 
   // countdown (resynced from the server on every autosave)
   useEffect(() => {
@@ -98,9 +123,9 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     const offs: Array<() => void> = [];
     offs.push(on(document, "visibilitychange", () => { if (document.hidden) { setAway(true); report("tab_hidden"); } }));
     offs.push(on(window, "blur", () => { setAway(true); report("window_blur"); }));
-    offs.push(on(window, "focus", () => { if (!document.hidden && document.fullscreenElement) setAway(false); }));
+    offs.push(on(window, "focus", () => { if (!sticky.current && !document.hidden && document.fullscreenElement) setAway(false); }));
     offs.push(on(document, "fullscreenchange", () => {
-      if (!document.fullscreenElement) { setAway(true); report("fullscreen_exit"); } else if (!document.hidden) setAway(false);
+      if (!document.fullscreenElement) { setAway(true); report("fullscreen_exit"); } else if (!sticky.current && !document.hidden) setAway(false);
     }));
     const block = (type: string) => (e: Event) => { e.preventDefault(); report(type); };
     offs.push(on(document, "copy", block("copy")));
@@ -110,19 +135,31 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     offs.push(on(document, "dragstart", (e: Event) => e.preventDefault()));
     offs.push(on(window, "beforeprint", () => report("print")));
     offs.push(on(window, "beforeunload", (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; }));
+    let lastShot = 0;
+    const shot = (detail: string) => { sticky.current = true; setAway(true); if (Date.now() - lastShot > 1500) { lastShot = Date.now(); report("screenshot_shortcut", detail); } };
     offs.push(on(window, "keydown", (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
+      const c = e.code; // physical key: reliable even when Shift changes the character (e.g. Shift+4 = "$")
       const mod = e.ctrlKey || e.metaKey;
-      if (k === "f12" || (mod && e.shiftKey && ["i", "j", "c"].includes(k))) { e.preventDefault(); report("devtools", "devtools shortcut"); }
-      else if (e.metaKey && e.shiftKey && ["3", "4", "5", "s"].includes(k)) report("screenshot_shortcut", "meta+shift+" + k);
-      else if (mod && ["p", "s", "u", "a", "f", "c", "v", "x"].includes(k)) { e.preventDefault(); if (k === "p") report("print"); else report("shortcut_blocked", k); }
+      if (c === "PrintScreen" || k === "printscreen") { shot("PrintScreen"); }
+      else if (e.metaKey && e.shiftKey && ["Digit3", "Digit4", "Digit5", "Digit6", "KeyS"].includes(c)) { e.preventDefault(); shot("Cmd/Win+Shift+" + c.replace(/^(Digit|Key)/, "")); }
+      else if (e.ctrlKey && e.shiftKey && c === "KeyS") { e.preventDefault(); shot("Ctrl+Shift+S"); }
+      else if (c === "F12" || (mod && e.shiftKey && ["KeyI", "KeyJ", "KeyC"].includes(c)) || (e.metaKey && e.altKey && ["KeyI", "KeyJ", "KeyC"].includes(c))) { e.preventDefault(); report("devtools", "devtools shortcut"); }
+      else if (mod && ["KeyP", "KeyS", "KeyU", "KeyA", "KeyF", "KeyC", "KeyV", "KeyX", "KeyG", "KeyR"].includes(c)) { e.preventDefault(); if (c === "KeyP") report("print"); else report("shortcut_blocked", c.replace("Key", "")); }
     }, true));
-    offs.push(on(window, "keyup", (e: KeyboardEvent) => { if (e.key === "PrintScreen") { navigator.clipboard?.writeText("").catch(() => {}); report("printscreen"); } }, true));
+    offs.push(on(window, "keyup", (e: KeyboardEvent) => {
+      if (e.code === "PrintScreen" || e.key === "PrintScreen") { navigator.clipboard?.writeText("Exam content is protected").catch(() => {}); shot("PrintScreen (keyup)"); }
+    }, true));
+    // cursor leaving the page (snipping overlays, second screen): hide the content until it returns
+    offs.push(on(document.documentElement, "mouseleave", () => { setAway(true); report("mouse_left"); }));
+    offs.push(on(document.documentElement, "mouseenter", () => { if (!sticky.current && document.hasFocus() && document.fullscreenElement) setAway(false); }));
+    // extra monitor connected mid-exam
+    const mon = setInterval(() => { if ((screen as any).isExtended) report("multi_monitor", "second display detected"); }, 4000);
     // devtools docked-window heuristic: log only (too many false positives to punish)
     const dt = setInterval(() => { if (window.outerWidth - window.innerWidth > 200 || window.outerHeight - window.innerHeight > 260) report("resize", "viewport shrink (possible devtools)"); }, 5000);
     history.pushState(null, "", location.href);
     offs.push(on(window, "popstate", () => { history.pushState(null, "", location.href); report("back_nav"); }));
-    return () => { offs.forEach((f) => f()); clearInterval(dt); };
+    return () => { offs.forEach((f) => f()); clearInterval(dt); clearInterval(mon); };
   }, [phase, report]);
 
   function setAnswer(id: string, v: string, text = false) {
@@ -149,15 +186,16 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
           <li>You get <b>{maxStrikes} violations</b>{autoDq ? " — after that your attempt is closed automatically" : " — every violation is reviewed by your teacher and may lead to disqualification"}.</li>
           <li>Your ID and name are watermarked on the page. Do not share or photograph the questions.</li>
           <li>Your work autosaves. The timer is controlled by the server ({Math.floor(left / 60)} min left). The exam submits automatically at zero.</li>
-          <li>Only one login is allowed. Logging in elsewhere ends this session.</li>
+          <li>Only one login is allowed. Logging in elsewhere ends this session. Use a laptop/desktop with <b>one screen</b>; phones, tablets, extra monitors and a second tab are not allowed.</li>
         </ul>
+        {envMsg && <div className="err">{envMsg}</div>}
         <button onClick={begin}>I understand — start in full-screen</button>
       </div>
     </div>
   );
 
   const mm = String(Math.floor(left / 60)).padStart(2, "0"), ss = String(left % 60).padStart(2, "0");
-  const wm = `<svg xmlns='http://www.w3.org/2000/svg' width='320' height='160'><text x='10' y='90' transform='rotate(-25 160 80)' font-size='18' fill='black' font-family='sans-serif'>${esc(who.studentId)} ${esc(who.name)}</text></svg>`;
+  const wm = `<svg xmlns='http://www.w3.org/2000/svg' width='420' height='170'><text x='10' y='95' transform='rotate(-25 210 85)' font-size='18' fill='black' font-family='sans-serif'>${esc(who.studentId)} ${esc(who.name)} ${stamp.toISOString().slice(5, 16).replace('T', ' ')}</text></svg>`;
   return (
     <div className="noselect">
       <div className="watermark" style={{ backgroundImage: `url("data:image/svg+xml;utf8,${encodeURIComponent(wm)}")` }} />
@@ -166,7 +204,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
         <div className="overlay">
           <h1>Exam paused from view</h1>
           <p>Return to the exam window in full-screen. This was recorded.</p>
-          <button onClick={async () => { try { await document.documentElement.requestFullscreen(); setAway(false); } catch { setAway(false); } }}>Return to full-screen</button>
+          <button onClick={async () => { sticky.current = false; try { await document.documentElement.requestFullscreen(); setAway(false); } catch { setAway(false); } }}>Return to full-screen</button>
         </div>
       )}
       {confirmSubmit && (
@@ -199,6 +237,13 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   );
 }
 
+function envProblem(): string | null {
+  const ua = navigator.userAgent;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua))) return "Phones and tablets are not allowed. Use a laptop or desktop computer.";
+  if ((navigator as any).webdriver) return "Automated browsers are not allowed.";
+  if ((screen as any).isExtended) return "A second monitor is connected. Disconnect it (use one screen only) and reload the page.";
+  return null;
+}
 const esc = (s: string) => s.replace(/[<>&'"]/g, "");
 function exitFs() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 function Msg({ title, body, home }: { title: string; body: string; home?: boolean }) {

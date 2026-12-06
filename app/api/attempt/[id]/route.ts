@@ -39,6 +39,16 @@ export async function PUT(req: Request, { params }: Ctx) {
     const { answers } = z.object({ answers: z.record(z.string(), z.string().max(20000)) }).parse(await req.json());
     const ids = new Set((JSON.parse(a!.questionsJson) as Question[]).map((q) => q.id));
     const clean = Object.fromEntries(Object.entries(answers).filter(([k]) => ids.has(k)));
+    // Integrity signals: network address change and long silences (offline / suspended tab)
+    const ip = req.headers.get("x-real-ip") || req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+    const lastIp = await db.event.findFirst({ where: { attemptId: a!.id, type: "ip_seen" }, orderBy: { createdAt: "desc" } });
+    if (!lastIp) await db.event.create({ data: { attemptId: a!.id, type: "ip_seen", detail: ip } });
+    else if (lastIp.detail !== ip) {
+      await db.event.create({ data: { attemptId: a!.id, type: "ip_changed", detail: `${lastIp.detail} -> ${ip}` } });
+      await db.event.create({ data: { attemptId: a!.id, type: "ip_seen", detail: ip } });
+    }
+    if (a!.lastSeenAt && Date.now() - a!.lastSeenAt.getTime() > 45_000)
+      await db.event.create({ data: { attemptId: a!.id, type: "offline_gap", detail: `${Math.round((Date.now() - a!.lastSeenAt.getTime()) / 1000)}s without contact` } });
     await db.attempt.update({ where: { id: a!.id }, data: { answersJson: JSON.stringify(clean), lastSeenAt: new Date() } });
     return ok({ remainingSec: Math.max(0, Math.floor(remaining / 1000)) });
   } catch (e) { return handle(e); }

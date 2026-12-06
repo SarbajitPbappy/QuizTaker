@@ -18,7 +18,9 @@ import { isAllowedEmail, normEmail, EMAIL_RULE } from "@/lib/email";
 export async function POST(req: Request) {
   try {
     const b = z.object({ studentId: z.string().trim().min(1).max(64), email: z.string().max(200).optional() }).parse(await req.json());
-    if (!(await rateLimit("login:ip:" + clientIp(req), 20, 10 * 60_000))) return fail("Too many attempts. Try again later.", 429);
+    // Many students share one campus IP, so the IP limit is generous; the real brake is per student ID.
+    if (!(await rateLimit("login:ip:" + clientIp(req), 600, 10 * 60_000))) return fail("Too many attempts from this network. Try again in a few minutes.", 429);
+    if (!(await rateLimit("login:id:" + b.studentId, 15, 10 * 60_000))) return fail("Too many attempts for this ID. Try again in a few minutes.", 429);
     const st = await db.student.findUnique({ where: { studentId: b.studentId } });
     if (!st) return fail("Student ID not found. Check the ID or contact your teacher.", 404);
 
