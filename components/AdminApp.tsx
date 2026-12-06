@@ -78,12 +78,17 @@ function Students() {
   const [msg, setMsg] = useState("");
   const load = useCallback(async () => { const r = await api("/api/admin/students"); if (r.ok) setList(r.students); }, []);
   useEffect(() => { load(); }, [load]);
-  async function upload(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0]; if (!f) return;
-    const fd = new FormData(); fd.append("file", f);
+  const [file, setFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  async function upload() {
+    if (!file) return setMsg("Choose a file first");
+    setUploading(true); setMsg("Uploading…");
+    const fd = new FormData(); fd.append("file", file);
     const r = await api("/api/admin/students/upload", { form: fd });
-    setMsg(r.ok ? `Created ${r.created}, updated ${r.updated}, emails added/changed ${r.emailChanged}. ${r.errors?.join("; ") ?? ""}` : r.error);
-    e.target.value = ""; load();
+    setUploading(false);
+    setMsg(r.ok ? `Done: ${r.created} added, ${r.updated} updated, emails added/changed ${r.emailChanged}. ${r.errors?.join("; ") ?? ""}` : r.error);
+    if (r.ok) { setFile(null); (document.getElementById("rosterFile") as HTMLInputElement).value = ""; }
+    load();
   }
   async function addOne(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -102,7 +107,10 @@ function Students() {
     <div className="card">
       <h2>Students ({list.length})</h2>
       <p className="muted">Upload the teacher-portal student list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd or @s.diu.edu.bd). Students without an email register it themselves at first login. Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
-      <input type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={upload} />
+      <div className="row">
+        <input id="rosterFile" className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <button disabled={!file || uploading} onClick={upload}>{uploading ? "Uploading…" : "Upload list"}</button>
+      </div>
       <form className="row" onSubmit={addOne} style={{ margin: "12px 0" }}>
         <input className="grow" name="studentId" placeholder="Student ID" required />
         <input className="grow" name="name" placeholder="Name" required />
