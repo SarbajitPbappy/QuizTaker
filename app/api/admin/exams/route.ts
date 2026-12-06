@@ -8,7 +8,7 @@ export async function GET() {
   const d = await requireAdmin(); if (d) return d;
   const exams = await db.exam.findMany({
     orderBy: { createdAt: "desc" },
-    select: { id: true, title: true, status: true, durationMin: true, totalMarks: true, accessToken: true, maxStrikes: true, autoDisqualify: true, _count: { select: { attempts: true } } },
+    select: { id: true, title: true, status: true, durationMin: true, totalMarks: true, accessToken: true, maxStrikes: true, autoDisqualify: true, requireCamera: true, _count: { select: { attempts: true } } },
   });
   return ok({ exams });
 }
@@ -24,7 +24,8 @@ export async function POST(req: Request) {
       durationMin: z.coerce.number().int().min(1).max(600),
       totalMarks: z.coerce.number().int().min(1).max(1000),
       maxStrikes: z.coerce.number().int().min(1).max(50).default(3),
-      autoDisqualify: z.coerce.boolean().default(false),
+      autoDisqualify: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+      requireCamera: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
     }).parse(Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string")));
     let text = String(fd.get("pastedText") ?? "");
     for (const f of fd.getAll("files")) {

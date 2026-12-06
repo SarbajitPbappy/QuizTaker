@@ -5,8 +5,8 @@ import { getStudent } from "@/lib/auth";
 import { gradeAndSave } from "@/lib/attempts";
 
 // Which client-reported events count as a strike. The rest are logged for the reviewer only.
-const STRIKE = new Set(["tab_hidden", "fullscreen_exit", "printscreen", "screenshot_shortcut", "devtools", "paste", "copy", "cut", "window_blur", "print", "multi_monitor"]);
-const LOG_ONLY = new Set(["contextmenu", "shortcut_blocked", "paste_burst", "resize", "fullscreen_denied", "heartbeat_gap", "back_nav", "mouse_left", "session_start", "second_tab"]);
+const STRIKE = new Set(["tab_hidden", "fullscreen_exit", "printscreen", "screenshot_shortcut", "devtools", "paste", "copy", "cut", "window_blur", "print", "multi_monitor", "camera_off", "camera_blocked"]);
+const LOG_ONLY = new Set(["contextmenu", "shortcut_blocked", "paste_burst", "resize", "fullscreen_denied", "heartbeat_gap", "back_nav", "mouse_left", "session_start", "second_tab", "no_face", "multiple_faces", "camera_denied"]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {

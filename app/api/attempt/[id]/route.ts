@@ -23,7 +23,7 @@ export async function GET(_: Request, { params }: Ctx) {
   const remainingSec = a!.startedAt ? Math.max(0, Math.floor((deadlineOf(a!.startedAt, a!.exam.durationMin) - Date.now()) / 1000)) : 0;
   return ok({
     title: a!.exam.title, status: a!.status, remainingSec, strikes: a!.strikes, maxStrikes: a!.exam.maxStrikes,
-    autoDisqualify: a!.exam.autoDisqualify, student: { studentId: st!.studentId, name: st!.name },
+    autoDisqualify: a!.exam.autoDisqualify, requireCamera: a!.exam.requireCamera, student: { studentId: st!.studentId, name: st!.name },
     questions: finished ? [] : stripSecrets(JSON.parse(a!.questionsJson) as Question[]),
     answers: JSON.parse(a!.answersJson),
   });
@@ -49,6 +49,15 @@ export async function PUT(req: Request, { params }: Ctx) {
     }
     if (a!.lastSeenAt && Date.now() - a!.lastSeenAt.getTime() > 45_000)
       await db.event.create({ data: { attemptId: a!.id, type: "offline_gap", detail: `${Math.round((Date.now() - a!.lastSeenAt.getTime()) / 1000)}s without contact` } });
+    if (a!.exam.requireCamera && a!.startedAt && Date.now() - a!.startedAt.getTime() > 150_000) {
+      // camera required but no photo for 3 minutes: log it (once per 3 minutes) for the teacher
+      const lastSnap = await db.snapshot.findFirst({ where: { attemptId: a!.id }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+      if (!lastSnap || Date.now() - lastSnap.createdAt.getTime() > 180_000) {
+        const lastLog = await db.event.findFirst({ where: { attemptId: a!.id, type: "camera_silent" }, orderBy: { createdAt: "desc" } });
+        if (!lastLog || Date.now() - lastLog.createdAt.getTime() > 180_000)
+          await db.event.create({ data: { attemptId: a!.id, type: "camera_silent", detail: "no webcam photo received for 3+ minutes" } });
+      }
+    }
     await db.attempt.update({ where: { id: a!.id }, data: { answersJson: JSON.stringify(clean), lastSeenAt: new Date() } });
     return ok({ remainingSec: Math.max(0, Math.floor(remaining / 1000)) });
   } catch (e) { return handle(e); }

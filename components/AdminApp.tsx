@@ -138,6 +138,7 @@ function Exams() {
     e.preventDefault(); setBusy(true); setMsg("Extracting sources…");
     const fd = new FormData(e.currentTarget);
     fd.set("autoDisqualify", String(fd.get("autoDisqualify") === "on"));
+    fd.set("requireCamera", String(fd.get("requireCamera") === "on"));
     const r = await api("/api/admin/exams", { form: fd });
     setBusy(false);
     if (r.ok) { setMsg(`Created. Source text: ${r.chars} chars${r.truncated ? " (truncated)" : ""}.`); (e.target as HTMLFormElement).reset(); load(); } else setMsg(r.error);
@@ -163,6 +164,7 @@ function Exams() {
           <div className="grow"><label>Total marks</label><input name="totalMarks" type="number" defaultValue={100} min={1} required /></div>
           <div className="grow"><label>Max violations</label><input name="maxStrikes" type="number" defaultValue={3} min={1} required /></div>
         </div>
+        <label className="opt"><input type="checkbox" name="requireCamera" defaultChecked />Require webcam (photo every 30-50 s saved for your review; blocks start without camera permission)</label>
         <label className="opt"><input type="checkbox" name="autoDisqualify" />Auto-disqualify when max violations is reached (otherwise only flagged for review)</label>
         {msg && <div className="muted">{msg}</div>}
         <div style={{ marginTop: 12 }}><button disabled={busy}>Create exam</button></div>
@@ -191,6 +193,10 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
     <>
       <div className="card">
         <div className="row"><button className="sec small" onClick={back}>← Back</button><h2 className="grow" style={{ margin: 0 }}>{e.title}</h2><span className={"pill " + (e.status === "published" ? "good" : "")}>{e.status}</span></div>
+        <div className="row" style={{ margin: "8px 0" }}>
+          <label className="opt"><input type="checkbox" checked={e.requireCamera} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { requireCamera: ev.target.checked } }))} />Require webcam</label>
+          <label className="opt"><input type="checkbox" checked={e.autoDisqualify} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { autoDisqualify: ev.target.checked } }))} />Auto-disqualify at max violations ({e.maxStrikes})</label>
+        </div>
         <p className="muted">Exam link (students still must log in): <code>{link}</code></p>
         <div className="row">
           {e.status !== "published" && <button disabled={busy} onClick={() => run("Publish", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { status: "published" } }))}>Publish (and email links)</button>}
@@ -227,7 +233,8 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
 function AttemptView({ id, back, total }: { id: string; back: () => void; total: number }) {
   const [a, setA] = useState<any>(null);
   const [msg, setMsg] = useState("");
-  const load = useCallback(async () => { const r = await api(`/api/admin/attempts/${id}`); if (r.ok) setA(r.attempt); }, [id]);
+  const [snaps, setSnaps] = useState<any[]>([]);
+  const load = useCallback(async () => { const r = await api(`/api/admin/attempts/${id}`); if (r.ok) setA(r.attempt); const g = await api(`/api/admin/attempts/${id}/snapshots`); if (g.ok) setSnaps(g.snapshots); }, [id]);
   useEffect(() => { load(); }, [load]);
   if (!a) return null;
   const act = async (action: string, extra: object = {}) => { const r = await api(`/api/admin/attempts/${id}`, { json: { action, ...extra } }); setMsg(r.ok ? JSON.stringify(r.result ?? "done") : r.error); load(); };
@@ -254,6 +261,18 @@ function AttemptView({ id, back, total }: { id: string; back: () => void; total:
             {g && <div><b>{g.marks}/{g.max}</b> — {g.comment}</div>}
           </div>); })}
       </div>
+      {snaps.length > 0 && (
+        <div className="card"><h2>Webcam photos ({snaps.length})</h2>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {snaps.map((sn) => (
+              <a key={sn.id} href={`/api/admin/snapshots/${sn.id}`} target="_blank" rel="noreferrer" title={new Date(sn.createdAt).toLocaleTimeString()}>
+                <img loading="lazy" src={`/api/admin/snapshots/${sn.id}`} alt="" width={120} height={90} style={{ borderRadius: 6, border: "1px solid #c9d0e0", objectFit: "cover" }} />
+                <div className="muted" style={{ fontSize: ".75rem" }}>{new Date(sn.createdAt).toLocaleTimeString()}</div>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="card"><h2>Proctoring timeline</h2>
         <table><thead><tr><th>Time</th><th>Event</th><th>Detail</th><th /></tr></thead><tbody>
           {a.events.map((ev: any) => <tr key={ev.id}><td>{new Date(ev.createdAt).toLocaleTimeString()}</td><td>{ev.type}</td><td>{ev.detail}</td><td>{ev.strike && <span className="pill bad">strike</span>}</td></tr>)}

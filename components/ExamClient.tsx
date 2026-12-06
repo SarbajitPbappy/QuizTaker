@@ -26,6 +26,10 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   const phaseRef = useRef<Phase>("loading"); phaseRef.current = phase;
   const dirty = useRef(false);
   const lastLen = useRef<Record<string, number>>({});
+  const [requireCam, setRequireCam] = useState(false);
+  const [camOff, setCamOff] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const sticky = useRef(false); // screenshot-style events keep content hidden until the student clicks "Return"
   const dupTab = useRef(false); // set when the same attempt is already open in another tab
 
@@ -35,7 +39,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
       const d = await r.json();
       if (dupTab.current) return; // this tab was already refused; never let the page load override that
       if (!d.ok) { setMsg(d.error); return setPhase(r.status === 401 ? "kicked" : "error"); }
-      setTitle(d.title); setWho(d.student); setStrikes(d.strikes); setMaxStrikes(d.maxStrikes); setAutoDq(d.autoDisqualify);
+      setTitle(d.title); setRequireCam(!!d.requireCamera); setWho(d.student); setStrikes(d.strikes); setMaxStrikes(d.maxStrikes); setAutoDq(d.autoDisqualify);
       if (d.status === "disqualified") return setPhase("dq");
       if (["submitted", "graded"].includes(d.status)) return setPhase("done");
       setQs(d.questions); setAnswers(d.answers); setLeft(d.remainingSec); setPhase("rules");
@@ -73,10 +77,14 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     const problem = envProblem();
     if (problem) { setEnvMsg(problem); return; }
     setEnvMsg("");
-    try { await document.documentElement.requestFullscreen(); } catch { /* proceed; will be logged below */ }
+    if (requireCam) {
+      try { streamRef.current = await openCamera(); }
+      catch { setEnvMsg("This exam requires your camera. Allow camera access in the browser (tap the camera icon in the address bar), make sure no other app is using it, then press the button again."); return; }
+    }
+    if (canFullscreen()) { try { await document.documentElement.requestFullscreen(); } catch { /* proceed; logged below */ } }
     setPhase("running");
     phaseRef.current = "running";
-    if (!document.fullscreenElement) report("fullscreen_denied");
+    if (canFullscreen() && !document.fullscreenElement) report("fullscreen_denied");
     report("session_start", `${navigator.platform} | ${screen.width}x${screen.height} | ${navigator.userAgent}`.slice(0, 290));
   }
 
@@ -91,6 +99,43 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     ch.postMessage("hello");
     return () => ch.close();
   }, [attemptId, report]);
+
+  // show the student their own camera preview (they can see they are being checked)
+  useEffect(() => {
+    if (phase === "running" && videoRef.current && streamRef.current) { videoRef.current.srcObject = streamRef.current; videoRef.current.play().catch(() => {}); }
+  }, [phase, camOff]);
+
+  // webcam: periodic photos for the teacher + camera-off / camera-covered detection
+  useEffect(() => {
+    if (phase !== "running" || !requireCam) return;
+    const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 240;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    let covered = 0, stopped = false, timer: any;
+    const FD = (window as any).FaceDetector; // only some browsers (e.g. Chrome on Android) have it
+    const detector = FD ? new FD({ fastMode: true, maxDetectedFaces: 4 }) : null;
+    const watch = setInterval(() => {
+      const t = streamRef.current?.getVideoTracks()[0];
+      if (!t || t.readyState === "ended") { clearInterval(watch); setCamOff(true); report("camera_off", "camera stream ended"); }
+    }, 3000);
+    const snap = async () => {
+      const v = videoRef.current;
+      if (v && v.readyState >= 2 && v.videoWidth) {
+        ctx.drawImage(v, 0, 0, 320, 240);
+        if (isCovered(ctx)) { if (++covered >= 2) { covered = 0; report("camera_blocked", "camera image is dark/uniform (covered?)"); } } else covered = 0;
+        if (detector) { try { const faces = await detector.detect(canvas); if (faces.length === 0) report("no_face"); else if (faces.length > 1) report("multiple_faces", `${faces.length} faces`); } catch { /* ignore */ } }
+        const blob: Blob | null = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.55));
+        if (blob) fetch(`/api/attempt/${attemptId}/snapshot`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob }).catch(() => {});
+      }
+      if (!stopped) timer = setTimeout(snap, 30000 + Math.random() * 20000);
+    };
+    timer = setTimeout(snap, 3000);
+    return () => { stopped = true; clearTimeout(timer); clearInterval(watch); };
+  }, [phase, requireCam, attemptId, report]);
+
+  // release the camera when the exam ends
+  useEffect(() => {
+    if (["done", "dq", "kicked", "error"].includes(phase)) { streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+  }, [phase]);
 
   // refresh the watermark timestamp (makes leaked photos traceable to a moment)
   useEffect(() => { const t = setInterval(() => setStamp(new Date()), 15000); return () => clearInterval(t); }, []);
@@ -123,7 +168,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     const offs: Array<() => void> = [];
     offs.push(on(document, "visibilitychange", () => { if (document.hidden) { setAway(true); report("tab_hidden"); } }));
     offs.push(on(window, "blur", () => { setAway(true); report("window_blur"); }));
-    offs.push(on(window, "focus", () => { if (!sticky.current && !document.hidden && document.fullscreenElement) setAway(false); }));
+    offs.push(on(window, "focus", () => { if (!sticky.current && !document.hidden && (!canFullscreen() || document.fullscreenElement)) setAway(false); }));
     offs.push(on(document, "fullscreenchange", () => {
       if (!document.fullscreenElement) { setAway(true); report("fullscreen_exit"); } else if (!sticky.current && !document.hidden) setAway(false);
     }));
@@ -152,7 +197,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     }, true));
     // cursor leaving the page (snipping overlays, second screen): hide the content until it returns
     offs.push(on(document.documentElement, "mouseleave", () => { setAway(true); report("mouse_left"); }));
-    offs.push(on(document.documentElement, "mouseenter", () => { if (!sticky.current && document.hasFocus() && document.fullscreenElement) setAway(false); }));
+    offs.push(on(document.documentElement, "mouseenter", () => { if (!sticky.current && document.hasFocus() && (!canFullscreen() || document.fullscreenElement)) setAway(false); }));
     // extra monitor connected mid-exam
     const mon = setInterval(() => { if ((screen as any).isExtended) report("multi_monitor", "second display detected"); }, 4000);
     // devtools docked-window heuristic: log only (too many false positives to punish)
@@ -186,7 +231,8 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
           <li>You get <b>{maxStrikes} violations</b>{autoDq ? " — after that your attempt is closed automatically" : " — every violation is reviewed by your teacher and may lead to disqualification"}.</li>
           <li>Your ID and name are watermarked on the page. Do not share or photograph the questions.</li>
           <li>Your work autosaves. The timer is controlled by the server ({Math.floor(left / 60)} min left). The exam submits automatically at zero.</li>
-          <li>Only one login is allowed. Logging in elsewhere ends this session. Use a laptop/desktop with <b>one screen</b>; phones, tablets, extra monitors and a second tab are not allowed.</li>
+          <li>Only one login is allowed. Logging in elsewhere ends this session. Use <b>one screen</b> and <b>one tab</b>. Phones, tablets and laptops are all fine.</li>
+          {requireCam && <li><b>Camera required.</b> Your camera shows a small preview during the exam and a photo is saved every 30–50 seconds for your teacher to review. Sit in a lit place with your face visible, do not cover the camera, and keep other people out of view. Photos are used only for this exam's review.</li>}
         </ul>
         {envMsg && <div className="err">{envMsg}</div>}
         <button onClick={begin}>I understand — start in full-screen</button>
@@ -203,8 +249,16 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
       {away && (
         <div className="overlay">
           <h1>Exam paused from view</h1>
-          <p>Return to the exam window in full-screen. This was recorded.</p>
-          <button onClick={async () => { sticky.current = false; try { await document.documentElement.requestFullscreen(); setAway(false); } catch { setAway(false); } }}>Return to full-screen</button>
+          <p>Return to the exam. This was recorded.</p>
+          <button onClick={async () => { sticky.current = false; if (canFullscreen()) { try { await document.documentElement.requestFullscreen(); } catch { /* ignore */ } } setAway(false); }}>Return to the exam</button>
+        </div>
+      )}
+      {requireCam && !camOff && <video ref={videoRef} muted playsInline style={{ position: "fixed", right: 10, bottom: 10, width: 112, height: 84, borderRadius: 8, border: "2px solid #2b8a3e", zIndex: 45, transform: "scaleX(-1)", objectFit: "cover", background: "#000" }} />}
+      {camOff && (
+        <div className="overlay" style={{ zIndex: 70 }}>
+          <h1>Camera is off</h1>
+          <p>Your camera stopped. Turn it back on to continue. This was recorded.</p>
+          <button onClick={async () => { try { streamRef.current = await openCamera(); setCamOff(false); } catch { /* still off */ } }}>Turn camera on</button>
         </div>
       )}
       {confirmSubmit && (
@@ -238,11 +292,22 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
 }
 
 function envProblem(): string | null {
-  const ua = navigator.userAgent;
-  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua))) return "Phones and tablets are not allowed. Use a laptop or desktop computer.";
   if ((navigator as any).webdriver) return "Automated browsers are not allowed.";
   if ((screen as any).isExtended) return "A second monitor is connected. Disconnect it (use one screen only) and reload the page.";
   return null;
+}
+const canFullscreen = () => typeof document.documentElement.requestFullscreen === "function"; // not available on iPhone
+async function openCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera API");
+  return navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
+}
+/** True when the frame is very dark or almost uniform: camera covered / lens blocked. */
+function isCovered(ctx: CanvasRenderingContext2D): boolean {
+  const d = ctx.getImageData(0, 0, 320, 240).data;
+  let sum = 0, sq = 0, n = 0;
+  for (let i = 0; i < d.length; i += 64) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; sum += y; sq += y * y; n++; }
+  const mean = sum / n, sd = Math.sqrt(Math.max(0, sq / n - mean * mean));
+  return mean < 14 || sd < 5;
 }
 const esc = (s: string) => s.replace(/[<>&'"]/g, "");
 function exitFs() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
