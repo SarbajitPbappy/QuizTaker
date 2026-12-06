@@ -85,6 +85,13 @@ function Students() {
     setMsg(r.ok ? `Created ${r.created}, updated ${r.updated}, emails added/changed ${r.emailChanged}. ${r.errors?.join("; ") ?? ""}` : r.error);
     e.target.value = ""; load();
   }
+  async function addOne(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const r = await api("/api/admin/students", { json: { studentId: f.get("studentId"), name: f.get("name"), email: f.get("email") } });
+    setMsg(r.ok ? "Student added" : r.error);
+    if (r.ok) { (e.target as HTMLFormElement).reset(); load(); }
+  }
   async function setEmail(s: any) {
     const email = prompt(`Email for ${s.name} (empty to remove):`, s.email ?? "");
     if (email === null) return;
@@ -94,8 +101,14 @@ function Students() {
   return (
     <div className="card">
       <h2>Students ({list.length})</h2>
-      <p className="muted">Upload the teacher-portal student list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd). Students without an email register it themselves at first login. Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
+      <p className="muted">Upload the teacher-portal student list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd or @s.diu.edu.bd). Students without an email register it themselves at first login. Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
       <input type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={upload} />
+      <form className="row" onSubmit={addOne} style={{ margin: "12px 0" }}>
+        <input className="grow" name="studentId" placeholder="Student ID" required />
+        <input className="grow" name="name" placeholder="Name" required />
+        <input className="grow" name="email" type="email" placeholder="Email (optional)" />
+        <button>Add student</button>
+      </form>
       {msg && <div className="muted" style={{ margin: "8px 0" }}>{msg}</div>}
       <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th /></tr></thead><tbody>
         {list.map((s) => <tr key={s.id}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}</td>
