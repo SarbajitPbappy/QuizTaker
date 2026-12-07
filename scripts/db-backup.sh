@@ -6,6 +6,7 @@ set -euo pipefail
 : "${DATABASE_URL:?Set DATABASE_URL (direct connection string)}"
 dir="${1:-backups}"; mkdir -p "$dir"
 file="$dir/quiztaker-$(date -u +%Y%m%d-%H%M%S).dump"
-pg_dump "$DATABASE_URL" --format=custom --schema=public --no-owner --no-privileges --file="$file"
+extra=""; if pg_dump --help | grep -q -- "--no-statistics"; then extra="--no-statistics"; fi   # PostgreSQL 18 tools: skip planner statistics so older servers can restore it
+pg_dump "$DATABASE_URL" --format=custom --schema=public --no-owner --no-privileges $extra --file="$file"
 tables=$(pg_restore --list "$file" | grep -c " TABLE DATA " || true)   # proves the file is readable
 echo "Backup written: $file ($(du -h "$file" | cut -f1), $tables tables)"

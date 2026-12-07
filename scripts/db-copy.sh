@@ -26,8 +26,17 @@ fi
 dump="$(mktemp -t quiztaker-dump.XXXXXX)"
 trap 'rm -f "$dump"' EXIT
 
+old_v=$(q "$OLD_DATABASE_URL" "show server_version_num"); new_v=$(q "$NEW_DATABASE_URL" "show server_version_num")
+echo "   old server: PostgreSQL $((old_v / 10000)), new server: PostgreSQL $((new_v / 10000)), tools: $(pg_dump --version | awk '{print $3}')"
+if [ $((new_v / 10000)) -lt $((old_v / 10000)) ]; then
+  echo "   note: the new server is an OLDER major version than the old one. The copy usually works for this app's plain tables;"
+  echo "         if the restore step reports an error, paste it and stop (nothing is switched and the old database is untouched)."
+fi
+
 echo "== 2/4  Reading the old database (read-only)"
-pg_dump "$OLD_DATABASE_URL" --format=custom --schema=public --no-owner --no-privileges --file="$dump"
+# PostgreSQL 18 tools also dump planner statistics, which older servers cannot load; they are not data, so skip them when supported.
+extra=""; if pg_dump --help | grep -q -- "--no-statistics"; then extra="--no-statistics"; fi
+pg_dump "$OLD_DATABASE_URL" --format=custom --schema=public --no-owner --no-privileges $extra --file="$dump"
 echo "   dump size: $(du -h "$dump" | cut -f1)"
 
 echo "== 3/4  Writing into the new database"
