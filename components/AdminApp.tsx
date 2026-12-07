@@ -184,7 +184,7 @@ function Students({ isSuper }: { isSuper: boolean }) {
   }
   return (
     <div className="card">
-      <h2>Students ({total})</h2>
+      <h2>{isSuper ? "All students" : "Your students"} ({total})</h2>
       <p className="muted">Upload the teacher-portal student list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd or @s.diu.edu.bd). Students without an email register it themselves at first login. Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
       <div className="row">
         <input id="rosterFile" className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
@@ -200,7 +200,7 @@ function Students({ isSuper }: { isSuper: boolean }) {
       <input placeholder="Search by ID, name or email" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} style={{ margin: "8px 0" }} />
       <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th /></tr></thead><tbody>
         {list.map((s) => <tr key={s.id}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}</td>
-          <td><button className="sec small" onClick={() => setEmail(s)}>Edit email</button> {isSuper && <button className="danger small" onClick={async () => { if (confirm("Delete student and their attempts from ALL exams?")) { await api(`/api/admin/students/${s.id}`, { method: "DELETE" }); load(); } }}>Delete</button>}</td></tr>)}
+          <td><button className="sec small" onClick={() => setEmail(s)}>Edit email</button> <button className="danger small" onClick={async () => { if (confirm(isSuper ? "Delete this student and their attempts from ALL exams?" : "Remove this student from your list and your exams?")) { await api(`/api/admin/students/${s.id}`, { method: "DELETE" }); load(); } }}>{isSuper ? "Delete" : "Remove"}</button></td></tr>)}
       </tbody></table>
       <div className="row" style={{ marginTop: 10 }}><button className="sec small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="muted">Page {page} of {Math.max(1, Math.ceil(total / 50))}</span><button className="sec small" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</button></div>
     </div>
@@ -377,7 +377,7 @@ function Enrollment({ id, count, reload }: { id: string; count: number; reload: 
     setBusy(true); setMsg("Working…");
     const r = await api(`/api/admin/exams/${id}/enroll`, body instanceof FormData ? { form: body } : { json: body });
     setBusy(false);
-    setMsg(r.ok ? `Done: ${r.enrolledNow} newly enrolled.${r.created !== undefined ? ` (${r.created} new students created, ${r.updated} updated)` : ""}${r.unknown?.length ? ` Unknown IDs ignored: ${r.unknown.join(", ")}` : ""}` : r.error);
+    setMsg(r.ok ? `Done: ${r.enrolledNow} newly enrolled.${r.created !== undefined ? ` (${r.created} new students created, ${r.updated} updated)` : ""}${r.unknown?.length ? ` IDs not on your student list (ignored): ${r.unknown.join(", ")}` : ""}` : r.error);
     if (r.ok) { setList(null); reload(); }
   }
   async function show() { const r = await api(`/api/admin/exams/${id}/enroll`); if (r.ok) setList(r.students); }
@@ -387,7 +387,7 @@ function Enrollment({ id, count, reload }: { id: string; count: number; reload: 
       <div className="row">
         <input className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <button disabled={!file || busy} onClick={() => { const fd = new FormData(); fd.append("file", file!); post(fd); }}>Upload class list &amp; enroll</button>
-        <button className="sec" disabled={busy} onClick={() => confirm("Enroll every student in the system?") && post({ mode: "all" })}>Enroll all students</button>
+        <button className="sec" disabled={busy} onClick={() => confirm("Enroll every student on your list?") && post({ mode: "all" })}>Enroll all my students</button>
       </div>
       <div className="row" style={{ marginTop: 10 }}>
         <textarea id={`ids-${id}`} className="grow" style={{ minHeight: 60 }} placeholder="…or paste student IDs (space, comma or new line separated)" />

@@ -24,6 +24,7 @@ model Student {
   otps        Otp[]
   invites     Invite[]
   enrollments ExamStudent[]
+  rosterEntries RosterEntry[]
 }
 
 model Exam {
@@ -154,6 +155,7 @@ model Admin {
   createdAt    DateTime  @default(now())
   lastLoginAt  DateTime?
   exams        Exam[]
+  roster       RosterEntry[]
 }
 
 model AdminLog {
@@ -175,5 +177,17 @@ model ExamStudent {
   student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@id([examId, studentId])
+  @@index([studentId])
+}
+
+// A teacher's private student list. Teachers only ever see students that are on their own list.
+model RosterEntry {
+  adminId   String
+  studentId String
+  addedAt   DateTime @default(now())
+  admin     Admin    @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([adminId, studentId])
   @@index([studentId])
 }

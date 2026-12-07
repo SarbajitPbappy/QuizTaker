@@ -17,7 +17,9 @@ jobs:
       DATABASE_URL: postgresql://quiz:quiz@localhost:5432/quiz
       DIRECT_URL: postgresql://quiz:quiz@localhost:5432/quiz
       SESSION_SECRET: ci-secret-ci-secret-ci-secret-ci-secret
+      ADMIN_EMAIL: ci-admin@diu.edu.bd
       ADMIN_PASSWORD: ci-admin-password-1
+      CRON_SECRET: ci-cron-secret
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,3 +28,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build   # also applies every migration to a fresh database
+      - name: Access-control end-to-end test
+        run: |
+          npx next start -p 3100 &
+          curl --retry 30 --retry-connrefused --retry-delay 1 -s http://localhost:3100/api/health
+          npm run test:e2e

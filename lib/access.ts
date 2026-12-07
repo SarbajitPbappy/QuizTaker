@@ -16,3 +16,19 @@ export async function attemptFor(admin: AdminUser, attemptId: string) {
   if (admin.role !== "super" && a.exam.ownerId !== admin.id) return null;
   return a;
 }
+
+/** Prisma filter: the students an admin may see. Teachers only their own list; super admins everyone. */
+export const studentScope = (admin: AdminUser) =>
+  admin.role === "super" ? {} : { rosterEntries: { some: { adminId: admin.id } } };
+
+export async function linkToRoster(adminId: string, studentIds: string[]) {
+  if (studentIds.length) await db.rosterEntry.createMany({ data: studentIds.map((studentId) => ({ adminId, studentId })), skipDuplicates: true });
+}
+
+/** True when another TEACHER also has this student on their list (then only a super admin may edit the shared record). */
+export async function sharedWithOtherTeacher(studentDbId: string, adminId: string) {
+  return (await db.rosterEntry.count({ where: { studentId: studentDbId, adminId: { not: adminId }, admin: { role: "teacher" } } })) > 0;
+}
+
+/** Names match ignoring case and extra spaces. Used so an ID can't be linked (and its owner revealed) by guessing. */
+export const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();

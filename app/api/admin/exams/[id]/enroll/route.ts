@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { guard, ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
-import { examFor } from "@/lib/access";
+import { examFor, studentScope } from "@/lib/access";
 import { parseRoster, parseRosterPdf, importRoster } from "@/lib/roster";
 import { sendPendingInvites } from "@/lib/invites";
 import { audit } from "@/lib/audit";
@@ -20,8 +20,8 @@ export async function GET(_: Request, { params }: Ctx) {
 /**
  * Enroll students in this exam. Three ways:
  *  - multipart `file` (PDF / CSV / XLSX class list): students are created/updated AND enrolled
- *  - JSON {mode:"all"}: every student already in the system
- *  - JSON {mode:"ids", text}: pasted student IDs (separated by spaces, commas or new lines)
+ *  - JSON {mode:"all"}: every student on your own list
+ *  - JSON {mode:"ids", text}: pasted student IDs from your own list (unknown or not-yours IDs are reported and ignored)
  */
 export async function POST(req: Request, { params }: Ctx) {
   const g = await guard();
@@ -38,16 +38,16 @@ export async function POST(req: Request, { params }: Ctx) {
       const buf = Buffer.from(await f.arrayBuffer());
       const { rows, errors } = f.name.toLowerCase().endsWith(".pdf") ? await parseRosterPdf(buf) : parseRoster(buf);
       if (!rows.length) return fail("No valid rows. " + errors.join("; "));
-      const r = await importRoster(rows);
+      const r = await importRoster(rows, g.admin); // creates/links the students on THIS admin's list
       ids = r.ids;
-      info = { created: r.created, updated: r.updated, errors };
+      info = { created: r.created, updated: r.updated, errors: [...errors, ...r.errors] };
     } else {
       const b = z.object({ mode: z.enum(["all", "ids"]), text: z.string().max(200_000).optional() }).parse(await req.json());
       if (b.mode === "all") {
-        ids = (await db.student.findMany({ select: { id: true } })).map((s) => s.id);
+        ids = (await db.student.findMany({ where: studentScope(g.admin), select: { id: true } })).map((s) => s.id); // your own students only
       } else {
         const wanted = [...new Set((b.text ?? "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
-        const found = await db.student.findMany({ where: { studentId: { in: wanted } }, select: { id: true, studentId: true } });
+        const found = await db.student.findMany({ where: { studentId: { in: wanted }, ...studentScope(g.admin) }, select: { id: true, studentId: true } });
         ids = found.map((s) => s.id);
         info = { unknown: wanted.filter((w) => !found.some((f) => f.studentId === w)) };
       }

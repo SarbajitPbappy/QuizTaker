@@ -29,7 +29,8 @@ With `SMTP_HOST` empty, login PINs and exam links are printed in the terminal ru
 - **Super admin**: manages teachers, global settings (email on/off, sender, site URL), sees every exam, the audit log, and can delete students.
 - **Teacher**: creates and runs their own exams, enrolls their students, grades and reviews; sees only their own exams, results and webcam photos.
 - First start: the super admin is created from `ADMIN_EMAIL` + `ADMIN_PASSWORD`. Log in, change the password (Account tab), then add teachers (Teachers tab). New accounts get a one-time temporary password and must choose their own at first login. Disabling an account or resetting its password signs it out immediately.
-- Students are a shared roster; each exam has its own **enrolled** list (upload a class list PDF/CSV/XLSX, paste IDs, or enroll all). A student only sees exams they are enrolled in.
+- **Each teacher has a private student list.** A teacher only ever sees, searches, edits and enrolls students from their own list (uploaded class list, or added one by one); super admins see everyone. A student is one account (one login by ID); if two teachers teach the same student, both lists point to that one record. Linking an ID that already exists requires the correct name (so IDs cannot be guessed to read other teachers' students), a shared student can only be edited by a super admin, and a teacher's "Remove" only removes the student from their own list and exams.
+- Each exam has its own **enrolled** list (upload a class list PDF/CSV/XLSX, paste IDs from your list, or enroll all of your students). A student only sees exams they are enrolled in.
 
 ## Workflow
 1. **Settings** – toggle *Email enabled*. Off: ID-only login. On: students with an email get an emailed 6-digit code at login and an exam link; students without an email still log in by ID.
@@ -50,5 +51,5 @@ Photos are stored in the database (about 10 KB each) only for the teacher's revi
 - `GET /api/health` – uptime check (200 when the app and database respond). Point an uptime monitor at it.
 - `GET /api/cron/cleanup` – daily job (see `vercel.json`) that deletes expired PINs/rate-limit rows, old mail logs and webcam photos older than `SNAPSHOT_RETENTION_DAYS`. Requires `CRON_SECRET`.
 - Settings tab (super admin) lists missing/weak server configuration. Admin actions are recorded in the Audit tab.
-- `npm test` runs unit tests; `npm run typecheck`; CI (`.github/workflows/ci.yml`) also builds against a fresh Postgres, applying every migration.
+- `npm test` runs unit tests; `npm run test:e2e` runs the access-control end-to-end test against a running server (set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATABASE_URL`); `npm run typecheck`; CI (`.github/workflows/ci.yml`) also builds against a fresh Postgres, applying every migration.
 - Backups: use your database provider's point-in-time recovery (Neon keeps history; check your plan's window).

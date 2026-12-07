@@ -9,7 +9,8 @@
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "node tests/e2e/isolation.cjs"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import { db } from "./db";
 import { onEmailChanged } from "./invites";
 import { isAllowedEmail, normEmail, EMAIL_RULE } from "./email";
+import { linkToRoster, sharedWithOtherTeacher, sameName } from "./access";
 
 
 function pick(row: Record<string, any>, names: string[]): string {
@@ -49,9 +50,10 @@ export function parseRoster(buf: Buffer): { rows: RosterRow[]; errors: string[] 
   return { rows, errors };
 }
 
-export async function importRoster(rows: RosterRow[]) {
+export async function importRoster(rows: RosterRow[], admin: { id: string; role: "super" | "teacher" }) {
   let created = 0, updated = 0, emailChanged = 0;
-  const ids: string[] = []; // database ids of every student in the file (used to enroll them in an exam)
+  const ids: string[] = []; // database ids of every student that ended up on this admin's list (used to enroll them)
+  const errors: string[] = [];
   for (const r of rows) {
     const ex = await db.student.findUnique({ where: { studentId: r.studentId } });
     if (!ex) {
@@ -59,14 +61,20 @@ export async function importRoster(rows: RosterRow[]) {
       ids.push(s.id);
       created++;
       if (r.email) { emailChanged++; await onEmailChanged(s.id); }
-    } else {
-      // An empty email cell in a re-upload does not erase an existing email.
-      const newEmail = r.email ?? ex.email;
-      await db.student.update({ where: { id: ex.id }, data: { name: r.name, email: newEmail } });
-      ids.push(ex.id);
-      updated++;
-      if (newEmail && newEmail !== ex.email) { emailChanged++; await onEmailChanged(ex.id); }
+      continue;
     }
+    const mine = admin.role === "super" || !!(await db.rosterEntry.findUnique({ where: { adminId_studentId: { adminId: admin.id, studentId: ex.id } } }));
+    // An existing ID can only be linked by someone who knows the right name (stops guessing IDs to read other teachers' students).
+    if (!mine && !sameName(ex.name, r.name)) { errors.push(`ID ${r.studentId} is already used by a different student; ignored`); continue; }
+    ids.push(ex.id);
+    const mayEdit = admin.role === "super" || !(await sharedWithOtherTeacher(ex.id, admin.id));
+    // Shared students are edited by super admins only; an empty email can still be filled in.
+    const newEmail = mayEdit ? (r.email ?? ex.email) : (ex.email ?? r.email);
+    const newName = mayEdit ? r.name : ex.name;
+    if (newName !== ex.name || newEmail !== ex.email) await db.student.update({ where: { id: ex.id }, data: { name: newName, email: newEmail } });
+    updated++;
+    if (newEmail && newEmail !== ex.email) { emailChanged++; await onEmailChanged(ex.id); }
   }
-  return { created, updated, emailChanged, ids };
+  await linkToRoster(admin.id, ids);
+  return { created, updated, emailChanged, ids, errors };
 }
