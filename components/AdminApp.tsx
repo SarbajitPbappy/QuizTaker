@@ -164,7 +164,7 @@ function Exams() {
           <div className="grow"><label>Total marks</label><input name="totalMarks" type="number" defaultValue={100} min={1} required /></div>
           <div className="grow"><label>Max violations</label><input name="maxStrikes" type="number" defaultValue={3} min={1} required /></div>
         </div>
-        <label className="opt"><input type="checkbox" name="requireCamera" defaultChecked />Require webcam (photo every 30-50 s saved for your review; blocks start without camera permission)</label>
+        <label className="opt"><input type="checkbox" name="requireCamera" />Require webcam (optional: students must allow their camera; a photo every 30-50 s is saved for your review. Leave unticked for no camera at all.)</label>
         <label className="opt"><input type="checkbox" name="autoDisqualify" />Auto-disqualify when max violations is reached (otherwise only flagged for review)</label>
         {msg && <div className="muted">{msg}</div>}
         <div style={{ marginTop: 12 }}><button disabled={busy}>Create exam</button></div>

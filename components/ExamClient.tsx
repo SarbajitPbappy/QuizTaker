@@ -41,11 +41,16 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
       if (dupTab.current) return; // this tab was already refused; never let the page load override that
       if (!d.ok) { setMsg(d.error); return setPhase(r.status === 401 ? "kicked" : "error"); }
       setTitle(d.title); setRequireCam(!!d.requireCamera); setWho(d.student); setStrikes(d.strikes); setMaxStrikes(d.maxStrikes); setAutoDq(d.autoDisqualify);
-      if (d.status === "disqualified") return setPhase("dq");
+      if (d.status === "disqualified") { setPhase("dq"); return; }
       if (["submitted", "graded"].includes(d.status)) return setPhase("done");
       setQs(d.questions); setAnswers(d.answers); setLeft(d.remainingSec); setPhase("rules");
     })();
   }, [attemptId]);
+
+  const handleDq = useCallback(() => {
+    phaseRef.current = "dq"; setPhase("dq"); exitFs();
+    streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+  }, []);
 
   const report = useCallback(async (type: string, detail?: string) => {
     if (phaseRef.current !== "running") return;
@@ -55,12 +60,12 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
       if (r.status === 401) return setPhase("kicked");
       if (d.ok) {
         if (d.strikes > 0) { setStrikes(d.strikes); }
-        if (d.status === "disqualified") { setPhase("dq"); exitFs(); }
+        if (d.status === "disqualified") { handleDq(); }
         else if (["tab_hidden", "fullscreen_exit", "printscreen", "screenshot_shortcut", "devtools", "paste", "copy", "cut", "window_blur", "print", "multi_monitor"].includes(type))
           setNotice(`Violation recorded: ${type.replace(/_/g, " ")} (${d.strikes}/${d.maxStrikes}).`);
       }
     } catch { /* offline: server logs a heartbeat gap */ }
-  }, [attemptId]);
+  }, [attemptId, handleDq]);
 
   const submit = useCallback(async (auto = false) => {
     if (submitting) return;
@@ -150,19 +155,36 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     return () => clearInterval(t);
   }, [phase, submit]);
 
-  // autosave + heartbeat
+  // autosave + live sync with the server (violation count, disqualification, time). Runs every 5 s and
+  // the moment the student comes back to the window, so a missed reply can never leave the page out of date.
+  const sync = useCallback(async () => {
+    if (phaseRef.current !== "running") return;
+    try {
+      const r = await fetch(`/api/attempt/${attemptId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers: ans.current }) });
+      if (r.status === 401) { setPhase("kicked"); return; }
+      const d = await r.json();
+      if (!d.ok) return;
+      if (typeof d.strikes === "number") setStrikes(d.strikes);
+      if (d.status === "disqualified") return handleDq();
+      if (d.status === "submitted" || d.status === "graded") { exitFs(); setPhase("done"); return; }
+      setLeft(d.remainingSec); dirty.current = false;
+    } catch { /* offline: next tick retries */ }
+  }, [attemptId, handleDq]);
+
   useEffect(() => {
     if (phase !== "running") return;
-    const t = setInterval(async () => {
-      try {
-        const r = await fetch(`/api/attempt/${attemptId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers: ans.current }) });
-        if (r.status === 401) return setPhase("kicked");
-        const d = await r.json();
-        if (d.ok) { setLeft(d.remainingSec); dirty.current = false; }
-      } catch { /* ignore */ }
-    }, 8000);
-    return () => clearInterval(t);
-  }, [phase, attemptId]);
+    const t = setInterval(sync, 5000);
+    const onBack = () => { if (!document.hidden) sync(); };
+    document.addEventListener("visibilitychange", onBack); window.addEventListener("focus", sync);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", sync); };
+  }, [phase, sync]);
+
+  // disqualified: go back to the home page automatically
+  useEffect(() => {
+    if (phase !== "dq") return;
+    const t = setTimeout(() => { window.location.href = "/"; }, 3000);
+    return () => clearTimeout(t);
+  }, [phase]);
 
   // ---- anti-cheat listeners ----
   useEffect(() => {
@@ -221,7 +243,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   if (phase === "loading") return <div className="wrap">Loading…</div>;
   if (phase === "kicked") return <Msg title="Session ended" body="You were logged out (for example, you logged in from another device). Only one active session is allowed." />;
   if (phase === "error") return <Msg title="Cannot open exam" body={msg} />;
-  if (phase === "dq") return <Msg title="Disqualified" body="Your attempt was closed because of repeated rule violations. Your teacher will review it." />;
+  if (phase === "dq") return <Msg title="Disqualified" body="Your attempt was closed because of repeated rule violations. Your teacher will review it. Returning to the home page…" home />;
   if (phase === "done") return <Msg title="Submitted" body="Your answers have been submitted. Your teacher will share results." home />;
 
   if (phase === "rules") return (

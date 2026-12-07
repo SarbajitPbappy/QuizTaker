@@ -33,7 +33,8 @@ export async function PUT(req: Request, { params }: Ctx) {
   try {
     const { err, a } = await load((await params).id);
     if (err) return err;
-    if (a!.status !== "in_progress") return fail("Attempt is closed", 403);
+    // Tell the page the real state (e.g. disqualified / submitted) instead of an error, so it can react immediately
+    if (a!.status !== "in_progress") return ok({ status: a!.status, strikes: a!.strikes, remainingSec: 0 });
     const remaining = deadlineOf(a!.startedAt!, a!.exam.durationMin) - Date.now();
     if (remaining < -20_000) return fail("Time is up", 403);
     const { answers } = z.object({ answers: z.record(z.string(), z.string().max(20000)) }).parse(await req.json());
@@ -58,7 +59,7 @@ export async function PUT(req: Request, { params }: Ctx) {
           await db.event.create({ data: { attemptId: a!.id, type: "camera_silent", detail: "no webcam photo received for 3+ minutes" } });
       }
     }
-    await db.attempt.update({ where: { id: a!.id }, data: { answersJson: JSON.stringify(clean), lastSeenAt: new Date() } });
-    return ok({ remainingSec: Math.max(0, Math.floor(remaining / 1000)) });
+    const upd = await db.attempt.update({ where: { id: a!.id }, data: { answersJson: JSON.stringify(clean), lastSeenAt: new Date() } });
+    return ok({ remainingSec: Math.max(0, Math.floor(remaining / 1000)), strikes: upd.strikes, status: upd.status });
   } catch (e) { return handle(e); }
 }

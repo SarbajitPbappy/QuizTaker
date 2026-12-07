@@ -35,7 +35,7 @@ model Exam {
   totalMarks    Int       @default(100)
   maxStrikes    Int       @default(3)
   autoDisqualify Boolean  @default(false)
-  requireCamera Boolean   @default(true)
+  requireCamera Boolean   @default(false)
   status        String    @default("draft") // draft | published | closed
   accessToken   String    @unique
   createdAt     DateTime  @default(now())

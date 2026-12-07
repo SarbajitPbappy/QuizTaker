@@ -25,7 +25,7 @@ export async function POST(req: Request) {
       totalMarks: z.coerce.number().int().min(1).max(1000),
       maxStrikes: z.coerce.number().int().min(1).max(50).default(3),
       autoDisqualify: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
-      requireCamera: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+      requireCamera: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
     }).parse(Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string")));
     let text = String(fd.get("pastedText") ?? "");
     for (const f of fd.getAll("files")) {
