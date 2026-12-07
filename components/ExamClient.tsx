@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { cameraErrorMessage } from "@/lib/camera";
 
 type Q = { id: string; type: "mcq" | "short" | "long"; text: string; options?: string[]; marks: number };
 type Phase = "loading" | "rules" | "running" | "done" | "dq" | "kicked" | "error";
@@ -78,8 +79,10 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     if (problem) { setEnvMsg(problem); return; }
     setEnvMsg("");
     if (requireCam) {
+      let permState: string | undefined;
+      try { permState = (await navigator.permissions?.query({ name: "camera" as PermissionName }))?.state; } catch { /* not supported */ }
       try { streamRef.current = await openCamera(); }
-      catch { setEnvMsg("This exam requires your camera. Allow camera access in the browser (tap the camera icon in the address bar), make sure no other app is using it, then press the button again."); return; }
+      catch (e: any) { setEnvMsg(cameraErrorMessage(e, permState)); return; }
     }
     if (canFullscreen()) { try { await document.documentElement.requestFullscreen(); } catch { /* proceed; logged below */ } }
     setPhase("running");
@@ -298,7 +301,7 @@ function envProblem(): string | null {
 }
 const canFullscreen = () => typeof document.documentElement.requestFullscreen === "function"; // not available on iPhone
 async function openCamera() {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera API");
+  if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no camera API"), { name: "NoCameraApi" });
   return navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
 }
 /** True when the frame is very dark or almost uniform: camera covered / lens blocked. */
