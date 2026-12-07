@@ -116,6 +116,7 @@ model MailLog {
   kind      String
   ok        Boolean
   error     String?
+  fromEmail String?
   createdAt DateTime @default(now())
 }
 
@@ -163,6 +164,8 @@ model Admin {
   createdAt    DateTime  @default(now())
   lastLoginAt  DateTime?
   acceptedAt   DateTime?                     // null = invited but has not chosen a password yet
+  mailPasswordEnc String?                    // the teacher's own mailbox app password, encrypted (never returned by any endpoint)
+  mailVerifiedAt  DateTime?
   invitedById  String?
   exams        Exam[]
   roster       RosterEntry[]

@@ -5,6 +5,7 @@ import { getSettings } from "@/lib/settings";
 import { startStudentSession } from "@/lib/auth";
 import { randomCode, hashOtp } from "@/lib/crypto";
 import { sendOtpMail } from "@/lib/mail";
+import { responsibleTeacherId } from "@/lib/mailTeacher";
 import { rateLimit, clientIp } from "@/lib/ratelimit";
 import { isAllowedEmail, normEmail, EMAIL_RULE } from "@/lib/email";
 
@@ -17,7 +18,7 @@ import { isAllowedEmail, normEmail, EMAIL_RULE } from "@/lib/email";
  */
 export async function POST(req: Request) {
   try {
-    const b = z.object({ studentId: z.string().trim().min(1).max(64), email: z.string().max(200).optional() }).parse(await req.json());
+    const b = z.object({ studentId: z.string().trim().min(1).max(64), email: z.string().max(200).optional(), examToken: z.string().max(100).optional() }).parse(await req.json());
     // Many students share one campus IP, so the IP limit is generous; the real brake is per student ID.
     if (!(await rateLimit("login:ip:" + clientIp(req), 600, 10 * 60_000))) return fail("Too many attempts from this network. Try again in a few minutes.", 429);
     if (!(await rateLimit("login:id:" + b.studentId, 15, 10 * 60_000))) return fail("Too many attempts for this ID. Try again in a few minutes.", 429);
@@ -45,7 +46,7 @@ export async function POST(req: Request) {
     const code = randomCode();
     await db.otp.updateMany({ where: { studentId: st.id, used: false }, data: { used: true } });
     await db.otp.create({ data: { studentId: st.id, email: target, codeHash: hashOtp(st.id, code), expiresAt: new Date(Date.now() + 10 * 60_000) } });
-    const r = await sendOtpMail(target, st.name, code);
+    const r = await sendOtpMail(target, st.name, code, { teacherId: await responsibleTeacherId(st.id, b.examToken) }); // sent as the responsible teacher
     if (!r.ok) return fail("Could not send the PIN email. Check the address or contact your teacher.", 502);
     return ok({ otpRequired: true, emailHint: maskEmail(target), firstTime: !st.email });
   } catch (e) { return handle(e); }

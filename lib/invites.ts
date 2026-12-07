@@ -36,7 +36,7 @@ export async function sendPendingInvites(examId: string, onlyStudentId?: string)
   let sent = 0, failed = 0;
   for (let i = 0; i < invites.length; i += 5) {
     await Promise.all(invites.slice(i, i + 5).map(async (inv) => {
-      const r = await sendInviteMail(inv.email, inv.student.name, exam.title, link);
+      const r = await sendInviteMail(inv.email, inv.student.name, exam.title, link, { teacherId: exam.ownerId }); // sent as the exam's teacher
       await db.invite.update({
         where: { id: inv.id },
         data: r.ok ? { state: "sent", sentAt: new Date(), error: null } : { state: "failed", error: r.error },

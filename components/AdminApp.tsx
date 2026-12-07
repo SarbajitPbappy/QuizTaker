@@ -66,7 +66,7 @@ export default function AdminApp({ admin, prefill }: { admin: Me | null; prefill
       {tab === "exams" && <Exams isSuper={isSuper} />}
       {tab === "teachers" && isSuper && <Teachers meId={me.id} />}
       {tab === "audit" && isSuper && <Audit />}
-      {tab === "account" && <div className="card"><h2>Change password</h2><ChangePassword /></div>}
+      {tab === "account" && <><div className="card"><h2>Change password</h2><ChangePassword /></div>{me.role === "teacher" && <MailboxCard />}</>}
     </div>
   );
 }
@@ -628,6 +628,31 @@ function Transfer({ id, ownerId, reload }: { id: string; ownerId: string | null;
       <select value={to} onChange={(e) => setTo(e.target.value)} style={{ width: 280 }}><option value="">Transfer to teacher…</option>{teachers.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.email})</option>)}</select>
       <button className="sec small" disabled={!to} onClick={async () => { if (!confirm("Transfer this exam (with all its attempts and results) to the chosen teacher? They will see it; you keep supervising it.")) return; const r = await api(`/api/admin/exams/${id}`, { method: "PATCH", json: { ownerId: to } }); setMsg(r.ok ? "Transferred" : r.error); if (r.ok) { setTo(""); reload(); } }}>Transfer</button>
       {msg && <span className="muted">{msg}</span>}
+    </div>
+  );
+}
+
+/** A teacher connects their own mailbox so student emails (exam links, login PINs) come from their own address. */
+function MailboxCard() {
+  const [st, setSt] = useState<any>(null); const [pw, setPw] = useState(""); const [msg, setMsg] = useState(""); const [good, setGood] = useState(""); const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => { const r = await api("/api/admin/me"); if (r.ok) setSt(r.mail); }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!st) return null;
+  return (
+    <div className="card"><h2>Send student emails from my own address</h2>
+      <p className="muted">Exam links and login PINs for <b>your</b> students are sent from your own email address. Until you connect it, they are sent from the site's mailbox with your name and your address as Reply-To.</p>
+      {!st.smtpAvailable && <div className="err">The site has no mail server configured yet; ask the super admin.</div>}
+      {st.connected ? (
+        <div className="row"><span className="pill good">Connected{st.verifiedAt ? ` · tested ${new Date(st.verifiedAt).toLocaleString()}` : ""}</span>
+          <button className="sec small" onClick={async () => { if (!confirm("Disconnect your mailbox? Student emails will go back to the site's mailbox with your name.")) return; await api("/api/admin/me/mail", { method: "DELETE" }); setGood(""); load(); }}>Disconnect</button></div>
+      ) : <div className="muted">Not connected.</div>}
+      <form onSubmit={async (e) => { e.preventDefault(); setBusy(true); setMsg(""); setGood(""); const r = await api("/api/admin/me/mail", { method: "PUT", json: { password: pw } }); setBusy(false); if (r.ok) { setGood("Connected. A test email was sent to you."); setPw(""); load(); } else setMsg(r.error); }}>
+        <label>{st.connected ? "Replace the saved app password" : "Your mailbox app password"}</label>
+        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="16-letter Google app password" autoComplete="off" required />
+        <p className="muted">Google account → Security → 2-Step Verification (turn it on) → App passwords → create one named QuizTaker. It is encrypted when saved and never shown again. A test email is sent to you before it is saved.</p>
+        {msg && <div className="err">{msg}</div>}{good && <div className="okmsg">{good}</div>}
+        <button disabled={busy || !st.smtpAvailable}>{busy ? "Testing…" : "Save and send a test email to me"}</button>
+      </form>
     </div>
   );
 }

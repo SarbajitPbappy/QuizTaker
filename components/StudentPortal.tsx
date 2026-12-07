@@ -28,7 +28,7 @@ export default function StudentPortal({ token }: { token?: string }) {
 
   async function login(e: React.FormEvent) {
     e.preventDefault(); setErr(""); setBusy(true);
-    const r = await api("/api/student/login", { studentId, ...(step === "email" ? { email } : {}) });
+    const r = await api("/api/student/login", { studentId, ...(token ? { examToken: token } : {}), ...(step === "email" ? { email } : {}) });
     setBusy(false);
     if (!r.ok) return setErr(r.error);
     if (r.needEmail) return setStep("email");
