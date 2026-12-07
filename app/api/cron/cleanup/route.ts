@@ -17,7 +17,7 @@ export async function GET(req: Request) {
   const auth = req.headers.get("authorization") ?? "";
   if (!secret || !safeEqual(auth, `Bearer ${secret}`)) return NextResponse.json({ ok: false }, { status: 401 });
 
-  const keepDays = Math.max(1, Number(process.env.SNAPSHOT_RETENTION_DAYS ?? 90));
+  const keepDays = Math.max(1, Number(process.env.SNAPSHOT_RETENTION_DAYS ?? 365));
   const now = Date.now();
   const [hits, otps, mail, snaps] = await Promise.all([
     db.rateHit.deleteMany({ where: { createdAt: { lt: new Date(now - DAY) } } }),

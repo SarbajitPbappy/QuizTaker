@@ -61,7 +61,7 @@ Photos are stored in the database (about 10 KB each) only for the teacher's revi
 
 ## Operations
 - `GET /api/health` – uptime check (200 when the app and database respond). Point an uptime monitor at it.
-- `GET /api/cron/cleanup` – daily job (see `vercel.json`) that deletes expired PINs/rate-limit rows, old mail logs and webcam photos older than `SNAPSHOT_RETENTION_DAYS`. Requires `CRON_SECRET`.
+- `GET /api/cron/cleanup` – daily job (see `vercel.json`) that deletes expired PINs/rate-limit rows, old mail logs and webcam photos older than `SNAPSHOT_RETENTION_DAYS` (default 365 days; exam papers, answers and results are never deleted by it). Requires `CRON_SECRET`: set it in Vercel → Settings → Environment Variables (any long random string), redeploy, and Vercel Cron sends it automatically.
 - Settings tab (super admin) lists missing/weak server configuration. Admin actions are recorded in the Audit tab.
 - `npm test` runs unit tests; `npm run test:e2e` runs the access-control end-to-end test against a running server (set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATABASE_URL`); `npm run typecheck`; CI (`.github/workflows/ci.yml`) also builds against a fresh Postgres, applying every migration.
 - Backups: use your database provider's point-in-time recovery (Neon keeps history; check your plan's window).
