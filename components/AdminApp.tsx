@@ -343,6 +343,8 @@ function Exams({ isSuper }: { isSuper: boolean }) {
   const load = useCallback(async () => { const r = await api(`/api/admin/exams${secFilter ? `?section=${encodeURIComponent(secFilter)}` : ""}`); if (r.ok) setList(r.exams); }, [secFilter]);
   useEffect(() => { load(); }, [load]);
   const sectionNames = [...new Set(sections.map((x) => x.section).filter(Boolean))] as string[];
+  // only sections that actually have students can be used for a new exam (the server enforces the same rule)
+  const createSections = [...new Set(sections.filter((x) => x.section && x.students > 0).map((x) => x.section))] as string[];
   if (sel) return <ExamDetail id={sel} isSuper={isSuper} back={() => { setSel(null); load(); }} />;
   async function create(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setMsg("Extracting sources…");
@@ -366,7 +368,7 @@ function Exams({ isSuper }: { isSuper: boolean }) {
         <h2>Create exam</h2>
         <label>Title</label><input name="title" required />
         <label>Section (which of your classes this exam is for)</label>
-        {sectionNames.length ? <select name="section" required defaultValue=""><option value="" disabled>Choose a section…</option>{sectionNames.map((n) => <option key={n} value={n}>{n}</option>)}</select> : <div className="err">You have no sections yet. Upload your class list in the <b>Students</b> tab first (give it a section name), then come back to create the exam.</div>}
+        {createSections.length ? <select name="section" required defaultValue=""><option value="" disabled>Choose a section…</option>{createSections.map((n) => <option key={n} value={n}>{n}</option>)}</select> : <div className="err">You have no sections yet. Upload your class list in the <b>Students</b> tab first (give it a section name), then come back to create the exam.</div>}
         <label>Source material (slides, PDFs, DOCX, TXT)</label><input name="files" type="file" multiple accept=".pdf,.pptx,.docx,.txt,.md" />
         <label>…or paste text</label><textarea name="pastedText" />
         <label>Question pattern & marks distribution</label>
@@ -381,7 +383,7 @@ function Exams({ isSuper }: { isSuper: boolean }) {
         <label className="opt"><input type="checkbox" name="requireCamera" />Require webcam (optional: students must allow their camera; a photo every 30-50 s is saved for your review. Leave unticked for no camera at all.)</label>
         <label className="opt"><input type="checkbox" name="autoDisqualify" />Auto-disqualify when max violations is reached (otherwise only flagged for review)</label>
         {msg && <div className="muted">{msg}</div>}
-        <div style={{ marginTop: 12 }}><button disabled={busy || sectionNames.length === 0}>Create exam</button></div>
+        <div style={{ marginTop: 12 }}><button disabled={busy || createSections.length === 0}>Create exam</button></div>
       </form>)}
     </>
   );
