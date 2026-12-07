@@ -20,7 +20,7 @@ export async function GET(_: Request, { params }: Ctx) {
   ]);
   const exam = {
     id: x.id, title: x.title, pattern: x.pattern, criteria: x.criteria, status: x.status, durationMin: x.durationMin, totalMarks: x.totalMarks,
-    maxStrikes: x.maxStrikes, autoDisqualify: x.autoDisqualify, requireCamera: x.requireCamera, accessToken: x.accessToken, section: x.section, ownerId: x.ownerId,
+    maxStrikes: x.maxStrikes, autoDisqualify: x.autoDisqualify, requireCamera: x.requireCamera, allowGallery: x.allowGallery, accessToken: x.accessToken, section: x.section, ownerId: x.ownerId,
   };
   const owner = x.ownerId ? await db.admin.findUnique({ where: { id: x.ownerId }, select: { id: true, name: true, email: true } }) : null;
   return ok({
@@ -40,6 +40,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       maxStrikes: z.number().int().min(1).max(50).optional(),
       autoDisqualify: z.boolean().optional(),
       requireCamera: z.boolean().optional(),
+      allowGallery: z.boolean().optional(),
       durationMin: z.number().int().min(1).max(600).optional(),
       section: z.string().max(80).optional(),
       ownerId: z.string().optional(), // transfer to another teacher: super admins only

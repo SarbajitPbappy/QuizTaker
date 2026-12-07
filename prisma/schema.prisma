@@ -39,6 +39,7 @@ model Exam {
   maxStrikes    Int       @default(3)
   autoDisqualify Boolean  @default(false)
   requireCamera Boolean   @default(false)
+  allowGallery  Boolean   @default(false)   // let students pick photos from their gallery for handwritten answers (less secure)
   status        String    @default("draft") // draft | published | closed
   accessToken   String    @unique
   createdAt     DateTime  @default(now())
@@ -68,6 +69,8 @@ model Attempt {
   lastCameraWarnAt DateTime?
   snapshotCount Int       @default(0)
   gradeClaimedAt DateTime?
+  imageCount    Int       @default(0)
+  answerImages  AnswerImage[]
   strikes       Int       @default(0)
   score         Float?
   gradeJson     String?
@@ -221,4 +224,18 @@ model RosterEntry {
   @@id([adminId, studentId])
   @@index([studentId])
   @@index([adminId, section])
+}
+
+// A photo of a handwritten solution (math questions). Uploaded the moment it is taken; shrunk to ~300 KB JPEG in the browser.
+model AnswerImage {
+  id         String   @id @default(cuid())
+  attemptId  String
+  questionId String
+  source     String   @default("camera") // camera | gallery
+  sizeBytes  Int
+  data       Bytes
+  createdAt  DateTime @default(now())
+  attempt    Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId, questionId, createdAt])
 }

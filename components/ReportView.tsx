@@ -15,7 +15,7 @@ export default function ReportView({ id }: { id: string }) {
     fetch(`/api/admin/exams/${id}/report-data?photos=${photos}`).then((r) => r.json()).then((d) => (d.ok ? setData(d) : setErr(d.error))).catch(() => setErr("Could not load the report"));
   }, [id, photos]);
 
-  const totalImgs = useMemo(() => (data ? data.students.reduce((n: number, s: any) => n + s.photos.length, 0) : 0), [data]);
+  const totalImgs = useMemo(() => (data ? data.students.reduce((n: number, s: any) => n + s.photos.length + (s.images?.length ?? 0), 0) : 0), [data]);
   if (err) return <div className="wrap"><div className="card err">{err}</div></div>;
   if (!data) return <div className="wrap">Loading report…</div>;
 
@@ -80,6 +80,11 @@ export default function ReportView({ id }: { id: string }) {
               <div className="qa" key={q.id}>
                 <div><b>Q{i + 1}</b> <span className="muted">[{q.marks} marks · {q.type}]</span> {q.text}</div>
                 {q.options && <div className="muted">Options: {q.options.join(" | ")}</div>}
+                {(s.images ?? []).filter((im: any) => im.questionId === q.id).length > 0 && (
+                  <div className="pgrid">{(s.images ?? []).filter((im: any) => im.questionId === q.id).map((im: any, n: number) => (
+                    <figure key={im.id}><img src={`/api/admin/images/${im.id}`} width={220} height={220} style={{ objectFit: "contain" }} alt="" onLoad={() => setLoaded((x) => x + 1)} onError={() => setLoaded((x) => x + 1)} /><figcaption>Handwritten page {n + 1}{im.source === "gallery" ? " (gallery)" : ""}</figcaption></figure>
+                  ))}</div>
+                )}
                 <div className="ans"><b>Answer:</b> {s.answers[q.id] ? <span style={{ whiteSpace: "pre-wrap" }}>{s.answers[q.id]}</span> : <i>no answer</i>}</div>
                 <div className="muted">Expected: {q.answerKey}</div>
                 {g && <div><b>{g.marks} / {g.max}</b> — {g.comment}</div>}

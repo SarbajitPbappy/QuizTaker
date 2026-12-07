@@ -23,7 +23,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
   const attempts = await db.attempt.findMany({
     where: { examId: id, startedAt: { not: null }, ...(only ? { student: { studentId: only } } : {}) },
-    include: { student: true, events: { where: { strike: true }, orderBy: { createdAt: "asc" } }, snapshots: { orderBy: { createdAt: "asc" }, select: { id: true, createdAt: true } } },
+    include: { student: true, events: { where: { strike: true }, orderBy: { createdAt: "asc" } }, snapshots: { orderBy: { createdAt: "asc" }, select: { id: true, createdAt: true } }, answerImages: { orderBy: { createdAt: "asc" }, select: { id: true, questionId: true, source: true } } },
     orderBy: { student: { studentId: "asc" } },
   });
   const enrolled = await db.examStudent.count({ where: { examId: id } });
@@ -46,6 +46,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         violations: violationList(a.events),
         questions: JSON.parse(a.questionsJson), answers: JSON.parse(a.answersJson), grades: a.gradeJson ? JSON.parse(a.gradeJson) : null,
         feedback: a.feedback,
+        images: a.answerImages,
         photoCount: snaps.length,
         photos: picked.map((p) => ({ id: p.id, at: p.createdAt })),
       };

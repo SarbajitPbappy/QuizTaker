@@ -14,11 +14,12 @@ export async function GET(_: Request, { params }: Ctx) {
   const base = await attemptFor(g.admin, (await params).id);
   if (!base) return fail("Not found", 404);
   const events = await db.event.findMany({ where: { attemptId: base.id }, orderBy: { createdAt: "asc" } });
+  const images = await db.answerImage.findMany({ where: { attemptId: base.id }, orderBy: { createdAt: "asc" }, select: { id: true, questionId: true, source: true, createdAt: true } });
   return ok({
     attempt: {
       id: base.id, studentId: base.student.studentId, name: base.student.name, status: base.status, score: base.score, strikes: base.strikes,
       questions: JSON.parse(base.questionsJson), answers: JSON.parse(base.answersJson), grades: base.gradeJson ? JSON.parse(base.gradeJson) : null,
-      feedback: base.feedback, dqReason: base.dqReason, violations: violationList(events), events,
+      feedback: base.feedback, dqReason: base.dqReason, violations: violationList(events), events, images,
     },
   });
 }

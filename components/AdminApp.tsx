@@ -385,6 +385,7 @@ function Exams({ isSuper }: { isSuper: boolean }) {
     const fd = new FormData(e.currentTarget);
     fd.set("autoDisqualify", String(fd.get("autoDisqualify") === "on"));
     fd.set("requireCamera", String(fd.get("requireCamera") === "on"));
+    fd.set("allowGallery", String(fd.get("allowGallery") === "on"));
     const r = await api("/api/admin/exams", { form: fd });
     setBusy(false);
     if (r.ok) { setMsg(`Created. Source text: ${r.chars} chars${r.truncated ? " (truncated)" : ""}.`); (e.target as HTMLFormElement).reset(); load(); } else setMsg(r.error);
@@ -414,6 +415,8 @@ function Exams({ isSuper }: { isSuper: boolean }) {
           <div className="grow"><label>Total marks</label><input name="totalMarks" type="number" defaultValue={100} min={1} required /></div>
           <div className="grow"><label>Max violations</label><input name="maxStrikes" type="number" defaultValue={3} min={1} required /></div>
         </div>
+        <label className="opt"><input type="checkbox" name="allowGallery" />Allow gallery upload for handwritten (maths) answers. Leave unticked for the strictest setting: students can only use the live camera, which stops pre-prepared photos.</label>
+        <p className="muted">Tip: to get handwritten maths questions, say so in the pattern, e.g. "3 maths questions (type math) worth 5 marks each: students photograph their written solution".</p>
         <label className="opt"><input type="checkbox" name="requireCamera" />Require webcam (optional: students must allow their camera; a photo every 30-50 s is saved for your review. Leave unticked for no camera at all.)</label>
         <label className="opt"><input type="checkbox" name="autoDisqualify" />Auto-disqualify when max violations is reached (otherwise only flagged for review)</label>
         {msg && <div className="muted">{msg}</div>}
@@ -447,6 +450,7 @@ function ExamDetail({ id, back, isSuper }: { id: string; back: () => void; isSup
         {isSuper && <Transfer id={id} ownerId={e.ownerId} reload={load} />}
         <div className="row" style={{ margin: "8px 0" }}>
           <label className="opt"><input type="checkbox" checked={e.requireCamera} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { requireCamera: ev.target.checked } }))} />Require webcam</label>
+          <label className="opt"><input type="checkbox" checked={!!e.allowGallery} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { allowGallery: ev.target.checked } }))} />Allow gallery upload for handwritten answers</label>
           <label className="opt"><input type="checkbox" checked={e.autoDisqualify} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { autoDisqualify: ev.target.checked } }))} />Auto-disqualify at max violations ({e.maxStrikes})</label>
         </div>
         <p className="muted">Exam link (students still must log in): <code>{link}</code></p>
@@ -523,7 +527,14 @@ function AttemptView({ id, back, total }: { id: string; back: () => void; total:
         {a.questions.map((q: any, i: number) => { const g = a.grades?.find((x: any) => x.id === q.id); return (
           <div key={q.id} style={{ marginBottom: 16 }}>
             <b>Q{i + 1} [{q.marks}]</b> {q.text}
-            <div style={{ background: "#f4f6fb", padding: 8, borderRadius: 8, margin: "6px 0", whiteSpace: "pre-wrap" }}>{a.answers[q.id] || <i className="muted">no answer</i>}</div>
+            <div style={{ background: "#f4f6fb", padding: 8, borderRadius: 8, margin: "6px 0", whiteSpace: "pre-wrap" }}>{a.answers[q.id] || (q.type === "math" && (a.images ?? []).some((im: any) => im.questionId === q.id) ? null : <i className="muted">no answer</i>)}</div>
+            {q.type === "math" && (a.images ?? []).filter((im: any) => im.questionId === q.id).length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "6px 0" }}>
+                {(a.images ?? []).filter((im: any) => im.questionId === q.id).map((im: any, n: number) => (
+                  <a key={im.id} href={`/api/admin/images/${im.id}`} target="_blank" rel="noreferrer"><img loading="lazy" src={`/api/admin/images/${im.id}`} alt={`page ${n + 1}`} width={160} height={160} style={{ objectFit: "cover", borderRadius: 6, border: "1px solid #c9d0e0" }} /><div className="muted" style={{ fontSize: ".75rem" }}>Page {n + 1}{im.source === "gallery" ? " · from gallery" : ""}</div></a>
+                ))}
+              </div>
+            )}
             <div className="muted">Key: {q.answerKey}</div>
             {g && <div><b>{g.marks}/{g.max}</b> — {g.comment}</div>}
           </div>); })}

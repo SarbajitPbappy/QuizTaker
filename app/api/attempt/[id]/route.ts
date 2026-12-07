@@ -18,10 +18,11 @@ export async function GET(_: Request, { params }: Ctx) {
   if (err) return err;
   const finished = ["submitted", "graded", "disqualified"].includes(a.status);
   if (!a.startedAt && !finished) return fail("Exam not started", 400);
+  const images = await db.answerImage.findMany({ where: { attemptId: a.id }, orderBy: { createdAt: "asc" }, select: { id: true, questionId: true, source: true } });
   const remainingSec = a.startedAt ? Math.max(0, Math.floor((deadlineOf(a.startedAt, a.exam.durationMin) - Date.now()) / 1000)) : 0;
   return ok({
     title: a.exam.title, status: a.status, remainingSec, strikes: a.strikes, maxStrikes: a.exam.maxStrikes,
-    autoDisqualify: a.exam.autoDisqualify, requireCamera: a.exam.requireCamera, student: a.student,
+    autoDisqualify: a.exam.autoDisqualify, requireCamera: a.exam.requireCamera, allowGallery: a.exam.allowGallery, images, student: a.student,
     questions: finished ? [] : stripSecrets(JSON.parse(a.questionsJson) as Question[]),
     answers: JSON.parse(a.answersJson),
   });

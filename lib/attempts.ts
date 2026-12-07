@@ -23,7 +23,10 @@ export async function gradeAndSave(attemptId: string) {
   const a = await db.attempt.findUniqueOrThrow({ where: { id: attemptId }, include: { exam: true } });
   try {
     const qs = JSON.parse(a.questionsJson) as Question[];
-    const r = await gradeAttempt(a.exam, qs, JSON.parse(a.answersJson));
+    const rows = qs.some((q) => q.type === "math") ? await db.answerImage.findMany({ where: { attemptId }, orderBy: { createdAt: "asc" }, select: { questionId: true, data: true } }) : [];
+    const photos: Record<string, Buffer[]> = {};
+    for (const r of rows) (photos[r.questionId] ??= []).push(Buffer.from(r.data));
+    const r = await gradeAttempt(a.exam, qs, JSON.parse(a.answersJson), photos);
     await db.attempt.update({
       where: { id: attemptId },
       data: { score: r.score, gradeJson: JSON.stringify(r.grades), feedback: r.feedback, status: a.status === "disqualified" ? "disqualified" : "graded" },

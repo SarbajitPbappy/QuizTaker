@@ -40,6 +40,7 @@ export async function POST(req: Request) {
       maxStrikes: z.coerce.number().int().min(1).max(50).default(3),
       autoDisqualify: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
       requireCamera: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+      allowGallery: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
     }).parse(Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string")));
     const section = cleanSection(b.section);
     if (!section) return fail("Choose the section this exam is for");

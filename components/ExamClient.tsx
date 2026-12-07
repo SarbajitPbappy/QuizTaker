@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cameraErrorMessage } from "@/lib/camera";
+import AnswerPhotos, { type AnswerImg } from "./AnswerPhotos";
 
-type Q = { id: string; type: "mcq" | "short" | "long"; text: string; options?: string[]; marks: number };
+type Q = { id: string; type: "mcq" | "short" | "long" | "math"; text: string; options?: string[]; marks: number };
 type Phase = "loading" | "rules" | "running" | "done" | "dq" | "kicked" | "error";
 
 export default function ExamClient({ attemptId }: { attemptId: string }) {
@@ -21,6 +22,9 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [envMsg, setEnvMsg] = useState("");
+  const [images, setImages] = useState<AnswerImg[]>([]);
+  const [allowGallery, setAllowGallery] = useState(false);
+  const capturing = useRef(false); // true while the in-page photo camera is open: the proctor camera is paused, not "off"
   const [stamp, setStamp] = useState(() => new Date());
 
   const ans = useRef(answers); ans.current = answers;
@@ -43,6 +47,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
       setTitle(d.title); setRequireCam(!!d.requireCamera); setWho(d.student); setStrikes(d.strikes); setMaxStrikes(d.maxStrikes); setAutoDq(d.autoDisqualify);
       if (d.status === "disqualified") { setPhase("dq"); return; }
       if (["submitted", "graded"].includes(d.status)) return setPhase("done");
+      setImages(d.images ?? []); setAllowGallery(!!d.allowGallery);
       setQs(d.questions); setAnswers(d.answers); setLeft(d.remainingSec); setPhase("rules");
     })();
   }, [attemptId]);
@@ -89,6 +94,11 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
       try { streamRef.current = await openCamera(); }
       catch (e: any) { setEnvMsg(cameraErrorMessage(e, permState)); return; }
     }
+    else if (qs.some((q) => q.type === "math")) {
+      // ask for camera permission now (on the rules screen) so it never pops up in the middle of the exam
+      try { (await openCamera("environment")).getTracks().forEach((t) => t.stop()); }
+      catch (e: any) { if (!allowGallery) { setEnvMsg("This exam has handwritten questions. " + cameraErrorMessage(e)); return; } }
+    }
     if (canFullscreen()) { try { await document.documentElement.requestFullscreen(); } catch { /* proceed; logged below */ } }
     setPhase("running");
     phaseRef.current = "running";
@@ -126,11 +136,12 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     const detector = FD ? new FD({ fastMode: true, maxDetectedFaces: 4 }) : null;
     const watch = setInterval(() => {
       const t = streamRef.current?.getVideoTracks()[0];
+      if (capturing.current) return;
       if (!t || t.readyState === "ended") { clearInterval(watch); setCamOff(true); report("camera_off", "camera stream ended"); }
     }, 3000);
     const snap = async () => {
       const v = videoRef.current;
-      if (v && v.readyState >= 2 && v.videoWidth) {
+      if (!capturing.current && v && v.readyState >= 2 && v.videoWidth) {
         ctx.drawImage(v, 0, 0, 320, 240);
         if (isCovered(ctx)) { if (++covered >= 2) { covered = 0; report("camera_blocked", "camera image is dark/uniform (covered?)"); } } else covered = 0;
         if (detector) { try { const faces = await detector.detect(canvas); if (faces.length === 0) report("no_face"); else if (faces.length > 1) report("multiple_faces", `${faces.length} faces`); } catch { /* ignore */ } }
@@ -142,6 +153,18 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     timer = setTimeout(snap, 3000);
     return () => { stopped = true; clearTimeout(timer); clearInterval(watch); };
   }, [phase, requireCam, attemptId, report]);
+
+  const pauseProctor = useCallback(() => {
+    capturing.current = true;
+    if (requireCam) { streamRef.current?.getTracks().forEach((t) => t.stop()); } // phones cannot open two cameras at once
+  }, [requireCam]);
+  const resumeProctor = useCallback(async () => {
+    if (requireCam && phaseRef.current === "running") {
+      try { streamRef.current = await openCamera(); setCamOff(false); } catch { setCamOff(true); }
+    }
+    capturing.current = false;
+    if (videoRef.current && streamRef.current) { videoRef.current.srcObject = streamRef.current; videoRef.current.play().catch(() => {}); }
+  }, [requireCam]);
 
   // release the camera when the exam ends
   useEffect(() => {
@@ -263,6 +286,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
           <li>Your ID and name are watermarked on the page. Do not share or photograph the questions.</li>
           <li>Your work autosaves. The timer is controlled by the server ({Math.floor(left / 60)} min left). The exam submits automatically at zero.</li>
           <li>Only one login is allowed. Logging in elsewhere ends this session. Use <b>one screen</b> and <b>one tab</b>. Phones, tablets and laptops are all fine.</li>
+          {qs.some((q) => q.type === "math") && <li><b>Handwritten questions.</b> For maths questions, write your solution on paper and photograph it with the in-page camera button (one photo, or several pages). Photos are saved at once. Do not open your phone's camera app: leaving this page is a violation.</li>}
           {requireCam && <li><b>Camera required.</b> Your camera shows a small preview during the exam and a photo is saved every 30–50 seconds for your teacher to review. Sit in a lit place with your face visible, do not cover the camera, and keep other people out of view. Photos are used only for this exam's review.</li>}
         </ul>
         {envMsg && <div className="err">{envMsg}</div>}
@@ -285,7 +309,7 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
         </div>
       )}
       {requireCam && !camOff && <video ref={videoRef} muted playsInline style={{ position: "fixed", right: 10, bottom: 10, width: 112, height: 84, borderRadius: 8, border: "2px solid #2b8a3e", zIndex: 45, transform: "scaleX(-1)", objectFit: "cover", background: "#000" }} />}
-      {camOff && (
+      {camOff && !capturing.current && (
         <div className="overlay" style={{ zIndex: 70 }}>
           <h1>Camera is off</h1>
           <p>Your camera stopped. Turn it back on to continue. This was recorded.</p>
@@ -308,10 +332,12 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
             {q.type === "mcq" && q.options?.map((o) => (
               <label className="opt" key={o}><input type="radio" name={q.id} checked={answers[q.id] === o} onChange={() => setAnswer(q.id, o)} />{o}</label>
             ))}
+            {q.type === "math" && <AnswerPhotos attemptId={attemptId} qid={q.id} label={`${who.studentId} Q${i + 1}`} allowGallery={allowGallery} images={images} setImages={setImages} pauseProctor={pauseProctor} resumeProctor={resumeProctor} />}
             {q.type !== "mcq" && (
               <textarea value={answers[q.id] ?? ""} onChange={(e) => setAnswer(q.id, e.target.value, true)}
                 onPaste={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()} spellCheck={false} autoComplete="off"
-                style={{ minHeight: q.type === "long" ? 220 : 100 }} />
+                placeholder={q.type === "math" ? "Optional: type your working or final answer here (the photo is graded too)" : undefined}
+                style={{ minHeight: q.type === "long" ? 220 : q.type === "math" ? 70 : 100 }} />
             )}
           </div>
         ))}
@@ -328,9 +354,9 @@ function envProblem(): string | null {
   return null;
 }
 const canFullscreen = () => typeof document.documentElement.requestFullscreen === "function"; // not available on iPhone
-async function openCamera() {
+async function openCamera(facing: "user" | "environment" = "user") {
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no camera API"), { name: "NoCameraApi" });
-  return navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
+  return navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
 }
 /** True when the frame is very dark or almost uniform: camera covered / lens blocked. */
 function isCovered(ctx: CanvasRenderingContext2D): boolean {
