@@ -37,11 +37,11 @@ export default function ReportView({ id }: { id: string }) {
       </div>
 
       <section className="cover">
-        <h1>{data.exam.title}</h1>
+        <h1>{data.exam.title}{data.exam.section ? <span className="muted"> · Section {data.exam.section}</span> : null}</h1>
         <p className="muted">Results report · generated {fmt(data.generatedAt)}</p>
         <p>Enrolled: <b>{data.enrolled}</b> · Attempted: <b>{st.length}</b> · Disqualified: <b>{dq}</b> · Average mark: <b>{avg}</b> / {data.exam.totalMarks} · Duration {data.exam.durationMin} min · Violation limit {data.exam.maxStrikes}{data.exam.autoDisqualify ? " (auto-disqualify)" : " (review only)"}</p>
-        <table><thead><tr><th>#</th><th>Student ID</th><th>Name</th><th>Email</th><th>Status</th><th>Marks</th><th>Violations</th></tr></thead><tbody>
-          {st.map((s, i) => <tr key={s.studentId}><td>{i + 1}</td><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? "—"}</td><td>{statusLabel[s.status] ?? s.status}</td><td>{s.score ?? "—"} / {data.exam.totalMarks}</td><td>{s.strikes}</td></tr>)}
+        <table><thead><tr><th>#</th><th>Student ID</th><th>Section</th><th>Name</th><th>Email</th><th>Status</th><th>Marks</th><th>Violations</th></tr></thead><tbody>
+          {st.map((s, i) => <tr key={s.studentId}><td>{i + 1}</td><td>{s.studentId}</td><td>{s.section ?? "—"}</td><td>{s.name}</td><td>{s.email ?? "—"}</td><td>{statusLabel[s.status] ?? s.status}</td><td>{s.score ?? "—"} / {data.exam.totalMarks}</td><td>{s.strikes}</td></tr>)}
         </tbody></table>
       </section>
 

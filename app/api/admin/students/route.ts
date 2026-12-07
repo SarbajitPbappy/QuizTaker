@@ -55,9 +55,11 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const g = await guard();
   if (g.err) return g.err;
+  if (g.admin.role === "super") return fail("Class lists belong to teachers. Ask the teacher to add students, or use Students → Sections → Move to reassign existing ones.", 403);
   try {
-    const b = z.object({ studentId: z.string().trim().min(1).max(64), name: z.string().trim().min(1).max(120), email: z.string().optional(), section: z.string().max(80).optional() }).parse(await req.json());
+    const b = z.object({ studentId: z.string().trim().min(1).max(64), name: z.string().trim().min(1).max(120), email: z.string().optional(), section: z.string().max(80) }).parse(await req.json());
     const section = cleanSection(b.section);
+    if (!section) return fail("Enter the section these students belong to (for example 67 B)");
     const existing = await db.student.findUnique({ where: { studentId: b.studentId } });
     if (existing) {
       const mine = await db.rosterEntry.findUnique({ where: { adminId_studentId: { adminId: g.admin.id, studentId: existing.id } } });
@@ -65,7 +67,7 @@ export async function POST(req: Request) {
       // Linking an existing student needs the right name, so IDs cannot be guessed to read other teachers' students.
       if (!sameName(existing.name, b.name)) return fail("This ID is already used by a different student");
       await linkToRoster(g.admin.id, [existing.id], section);
-      await audit(g.admin, "student_linked", b.studentId, section ?? undefined);
+      await audit(g.admin, "student_linked", b.studentId, section);
       return ok({ id: existing.id, linked: true });
     }
     const email = b.email?.trim() ? normEmail(b.email) : null;
@@ -74,7 +76,7 @@ export async function POST(req: Request) {
     const s = await db.student.create({ data: { studentId: b.studentId, name: b.name, email } });
     await linkToRoster(g.admin.id, [s.id], section);
     if (email) await onEmailChanged(s.id);
-    await audit(g.admin, "student_added", b.studentId, section ?? undefined);
+    await audit(g.admin, "student_added", b.studentId, section);
     return ok({ id: s.id });
   } catch (e) { return handle(e); }
 }

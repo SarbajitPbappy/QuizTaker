@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { examFor } from "@/lib/access";
 import { sendPendingInvites } from "@/lib/invites";
 import { audit } from "@/lib/audit";
+import { cleanSection } from "@/lib/access";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -19,10 +20,11 @@ export async function GET(_: Request, { params }: Ctx) {
   ]);
   const exam = {
     id: x.id, title: x.title, pattern: x.pattern, criteria: x.criteria, status: x.status, durationMin: x.durationMin, totalMarks: x.totalMarks,
-    maxStrikes: x.maxStrikes, autoDisqualify: x.autoDisqualify, requireCamera: x.requireCamera, accessToken: x.accessToken,
+    maxStrikes: x.maxStrikes, autoDisqualify: x.autoDisqualify, requireCamera: x.requireCamera, accessToken: x.accessToken, section: x.section, ownerId: x.ownerId,
   };
+  const owner = x.ownerId ? await db.admin.findUnique({ where: { id: x.ownerId }, select: { id: true, name: true, email: true } }) : null;
   return ok({
-    exam, enrolled,
+    exam, enrolled, owner,
     invites: invites.map((i) => ({ id: i.id, studentId: i.student.studentId, name: i.student.name, email: i.email, state: i.state, error: i.error, sentAt: i.sentAt })),
   });
 }
@@ -39,8 +41,19 @@ export async function PATCH(req: Request, { params }: Ctx) {
       autoDisqualify: z.boolean().optional(),
       requireCamera: z.boolean().optional(),
       durationMin: z.number().int().min(1).max(600).optional(),
+      section: z.string().max(80).nullable().optional(),
+      ownerId: z.string().optional(), // transfer to another teacher: super admins only
     }).parse(await req.json());
-    await db.exam.update({ where: { id }, data: b });
+    const { ownerId, section, ...rest } = b;
+    const data: Record<string, unknown> = { ...rest };
+    if (section !== undefined) data.section = cleanSection(section);
+    if (ownerId !== undefined) {
+      if (g.admin.role !== "super") return fail("Only a super admin can transfer an exam to another teacher", 403);
+      const to = await db.admin.findUnique({ where: { id: ownerId } });
+      if (!to || !to.active || to.role !== "teacher") return fail("Choose an active teacher account");
+      data.ownerId = to.id;
+    }
+    await db.exam.update({ where: { id }, data });
     await audit(g.admin, "exam_updated", id, JSON.stringify(b));
     let invites;
     if (b.status === "published") invites = await sendPendingInvites(id); // mails link to every enrolled student that has an email (if toggle on)

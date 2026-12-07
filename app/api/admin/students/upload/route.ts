@@ -7,11 +7,13 @@ import { cleanSection } from "@/lib/access";
 export async function POST(req: Request) {
   const g = await guard();
   if (g.err) return g.err;
+  if (g.admin.role === "super") return fail("Class lists are uploaded by teachers. Super admins supervise; use Students → Sections → Move to reassign existing students.", 403);
   try {
     const fd = await req.formData();
     const f = fd.get("file");
     if (!(f instanceof File)) return fail("Attach a PDF, CSV or XLSX file");
-    const section = cleanSection(fd.get("section")); // optional for now; the sections screens make it required
+    const section = cleanSection(fd.get("section"));
+    if (!section) return fail("Enter the section these students belong to (for example 67 B)");
     const buf = Buffer.from(await f.arrayBuffer());
     const { rows, errors } = f.name.toLowerCase().endsWith(".pdf") ? await parseRosterPdf(buf) : parseRoster(buf);
     if (!rows.length) return fail("No valid rows. " + errors.join("; "));

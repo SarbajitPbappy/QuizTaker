@@ -27,9 +27,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     orderBy: { student: { studentId: "asc" } },
   });
   const enrolled = await db.examStudent.count({ where: { examId: id } });
+  // The section each student belongs to, as labelled by the exam owner.
+  const secRows = exam.ownerId ? await db.rosterEntry.findMany({ where: { adminId: exam.ownerId, studentId: { in: attempts.map((x) => x.studentId) } }, select: { studentId: true, section: true } }) : [];
+  const sectionOf = new Map(secRows.map((r) => [r.studentId, r.section]));
 
   return ok({
-    exam: { title: exam.title, totalMarks: exam.totalMarks, durationMin: exam.durationMin, maxStrikes: exam.maxStrikes, autoDisqualify: exam.autoDisqualify, requireCamera: exam.requireCamera },
+    exam: { title: exam.title, section: exam.section, totalMarks: exam.totalMarks, durationMin: exam.durationMin, maxStrikes: exam.maxStrikes, autoDisqualify: exam.autoDisqualify, requireCamera: exam.requireCamera },
     generatedAt: new Date().toISOString(),
     enrolled,
     students: attempts.map((a) => {
@@ -37,7 +40,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       const step = snaps.length > maxPhotos ? snaps.length / maxPhotos : 1;
       const picked = maxPhotos === 0 ? [] : step === 1 ? snaps : Array.from({ length: maxPhotos }, (_, i) => snaps[Math.min(snaps.length - 1, Math.floor(i * step))]);
       return {
-        studentId: a.student.studentId, name: a.student.name, email: a.student.email,
+        studentId: a.student.studentId, section: sectionOf.get(a.studentId) ?? null, name: a.student.name, email: a.student.email,
         status: a.status, score: a.score, strikes: a.strikes, startedAt: a.startedAt, submittedAt: a.submittedAt,
         dqReason: a.status === "disqualified" ? a.dqReason ?? "Disqualified (no reason recorded)" : null,
         violations: violationList(a.events),

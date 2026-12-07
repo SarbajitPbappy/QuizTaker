@@ -9,10 +9,11 @@ const SUPER = { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASS
 if (!SUPER.email || !SUPER.password || !process.env.DATABASE_URL) { console.error("Set ADMIN_EMAIL, ADMIN_PASSWORD and DATABASE_URL"); process.exit(2); }
 
 const sql = (q) => execSync(`psql "${process.env.DATABASE_URL}" -At -c "${q.replace(/"/g, '\\"')}"`).toString().trim();
+const RUN_IP = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
 class Client {
   jar = {};
   async req(path, { method, json, form } = {}) {
-    const headers = { cookie: Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; ") };
+    const headers = { cookie: Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; "), "x-real-ip": RUN_IP };
     if (json) headers["content-type"] = "application/json";
     const r = await fetch(BASE + path, { method: method ?? (json || form ? "POST" : "GET"), headers, body: form ?? (json ? JSON.stringify(json) : undefined) });
     for (const c of r.headers.getSetCookie?.() ?? []) {
@@ -27,7 +28,7 @@ const results = [];
 const ok = (name, cond, extra = "") => { results.push(!!cond); console.log(cond ? "PASS" : "FAIL", name, cond ? "" : extra); };
 const run = Date.now().toString(36);
 const csv = (rows) => new File([["id,name,email", ...rows].join("\n")], "class.csv", { type: "text/csv" });
-const upload = (c, rows) => { const f = new FormData(); f.set("file", csv(rows)); return c.req("/api/admin/students/upload", { form: f }); };
+const upload = (c, rows, section = `Base-${run}`) => { const f = new FormData(); f.set("file", csv(rows)); if (section) f.set("section", section); return c.req("/api/admin/students/upload", { form: f }); };
 const ids = (r) => r.students.map((s) => s.studentId.replace(`-${run}`, "")).sort().join(",");
 const newExam = (c, title) => {
   const f = new FormData(); f.set("title", title); f.set("pastedText", "Operating systems manage hardware. ".repeat(10));
@@ -113,7 +114,7 @@ const newExam = (c, title) => {
   ok("the student record is untouched", sql(`select name from "Student" where id='${b1}'`) === "Bob One");
 
   // --- guessing IDs
-  let r = await t1.req("/api/admin/students", { json: { studentId: Bs(1), name: "Wrong Name" } });
+  let r = await t1.req("/api/admin/students", { json: { studentId: Bs(1), name: "Wrong Name", section: "Link" } });
   ok("guessing an existing ID with a wrong name is refused", !r.ok && /different student/.test(r.error));
   ok("...and nothing was linked", ids(await t1.req("/api/admin/students")) === "A1,A2,A3");
   r = await upload(t1, [`${Bs(2)},Wrong Name,`]);
@@ -126,7 +127,7 @@ const newExam = (c, title) => {
   ok("'enroll all' means all MY students", Number(sql(`select count(*) from "ExamStudent" where "examId"='${e1}'`)) === 3);
 
   // --- shared students
-  r = await t1.req("/api/admin/students", { json: { studentId: Bs(1), name: "bob   one" } });
+  r = await t1.req("/api/admin/students", { json: { studentId: Bs(1), name: "bob   one", section: "Link" } });
   ok("a teacher who knows the right name can link an existing student", r.ok && r.linked);
   ok("shared student cannot be edited by a teacher", (await t1.req(`/api/admin/students/${b1}`, { method: "PATCH", json: { name: "X" } })).status === 403);
   ok("shared student cannot be edited by the other teacher either", (await t2.req(`/api/admin/students/${b1}`, { method: "PATCH", json: { name: "X" } })).status === 403);
@@ -135,6 +136,69 @@ const newExam = (c, title) => {
   ok("teacher 'Remove' only removes from their own list", r.ok && r.removedFromListOnly && ids(await t2.req("/api/admin/students")) === "B1,B2" && ids(await t1.req("/api/admin/students")) === "A1,A2,A3");
   const a1 = sql(`select id from "Student" where "studentId"='${A(1)}'`);
   ok("super admin delete removes the student everywhere", (await sa.req(`/api/admin/students/${a1}`, { method: "DELETE" })).ok && ids(await t1.req("/api/admin/students")) === "A2,A3");
+
+
+  // ================= sections, super-admin limits, move, transfer =================
+  const idOf = (email) => sql(`select id from "Admin" where email='${email}'`);
+  const t1id = idOf(mail(1)), t2id = idOf(mail(2));
+  const secA = `Sec-A-${run}`, secB = `Sec-B-${run}`;
+  const C = (n) => `C${n}-${run}`;
+  let r2 = await upload(t1, [`${C(1)},Cara One,`, `${C(2)},Cara Two,`, `${C(3)},Cara Three,`], secA);
+  ok("a class list is uploaded into a named section", r2.ok && r2.section === secA);
+  ok("uploading without a section is refused", !(await upload(t1, [`${C(9)},No Section,`], "")).ok);
+  const mine = await t1.req("/api/admin/sections");
+  ok("a teacher's section overview shows only their own sections", mine.sections.every((x) => x.adminId === t1id) && mine.sections.find((x) => x.section === secA)?.students === 3);
+  ok("the other teacher cannot see that section", !(await t2.req("/api/admin/sections")).sections.some((x) => x.section === secA));
+  ok("a teacher can filter their students by section", (await t1.req(`/api/admin/students?section=${encodeURIComponent(secA)}`)).total === 3);
+  const c1 = (await t1.req(`/api/admin/students?section=${encodeURIComponent(secA)}`)).students[0];
+  ok("a teacher can change a student's section", (await t1.req(`/api/admin/students/${c1.id}`, { method: "PATCH", json: { section: secB } })).ok && (await t1.req(`/api/admin/students?section=${encodeURIComponent(secB)}`)).total === 1);
+  await t1.req(`/api/admin/students/${c1.id}`, { method: "PATCH", json: { section: secA } });
+
+  // super admin: sees sections, never one giant list, and does not run classes
+  const flat = await sa.req("/api/admin/students");
+  ok("a super admin gets no giant student list (must pick a section)", flat.requiresFilter === true && flat.students.length === 0);
+  const sup = await sa.req("/api/admin/sections");
+  ok("the super admin's overview lists every teacher's sections", sup.sections.some((x) => x.adminId === t1id && x.section === secA && x.students === 3));
+  const open = await sa.req(`/api/admin/students?adminId=${t1id}&section=${encodeURIComponent(secA)}`);
+  ok("opening one section lists just its students, with the teacher", open.total === 3 && open.students.every((x) => x.teacher === "Teacher 1"));
+  ok("another section of the same teacher is not mixed in", (await sa.req(`/api/admin/students?adminId=${t1id}&section=${encodeURIComponent("nope-" + run)}`)).total === 0);
+  ok("a super admin cannot create exams (403)", (await newExam(sa, "Super Quiz")).status === 403);
+  ok("a super admin cannot upload class lists (403)", (await upload(sa, [`X1-${run},Nope,`], "Z")).status === 403);
+  ok("a super admin cannot add students (403)", (await sa.req("/api/admin/students", { json: { studentId: `X2-${run}`, name: "Nope", section: "Z" } })).status === 403);
+
+  // exam with a section, enrolled by section
+  const f3 = new FormData(); f3.set("title", "Sectioned Quiz"); f3.set("section", secA); f3.set("pastedText", "Operating systems manage hardware. ".repeat(10)); f3.set("pattern", "5 MCQ x 2 marks ok"); f3.set("criteria", "be fair please"); f3.set("durationMin", "30"); f3.set("totalMarks", "10");
+  const e3 = (await t1.req("/api/admin/exams", { form: f3 })).id;
+  ok("an exam can carry a section", (await t1.req("/api/admin/exams")).exams.find((x) => x.id === e3)?.section === secA);
+  ok("enrolling a section enrolls exactly its students", (await t1.req(`/api/admin/exams/${e3}/enroll`, { json: { mode: "section", section: secA } })).enrolledNow === 3);
+  ok("enrolling a section the teacher does not have is refused", !(await t1.req(`/api/admin/exams/${e3}/enroll`, { json: { mode: "section", section: "nope-" + run } })).ok);
+  ok("the section filter finds the exam", (await t1.req(`/api/admin/exams?section=${encodeURIComponent(secA)}`)).exams.some((x) => x.id === e3));
+  const sx = await sa.req(`/api/admin/exams/${e3}/enroll`, { json: { mode: "ids", text: `${Bs(2)} ${C(1)}` } });
+  ok("a super admin enrolling into a teacher's exam can only use the OWNER's list", sx.enrolledNow === 0 && sx.unknown?.includes(Bs(2)), JSON.stringify({ n: sx.enrolledNow, unknown: sx.unknown }));
+
+  // transfer an exam
+  ok("a teacher cannot transfer an exam (403)", (await t1.req(`/api/admin/exams/${e3}`, { method: "PATCH", json: { ownerId: t2id } })).status === 403);
+  ok("a super admin cannot hand an exam to a super admin", !(await sa.req(`/api/admin/exams/${e3}`, { method: "PATCH", json: { ownerId: sql(`select id from "Admin" where role='super' limit 1`) } })).ok);
+  ok("a super admin transfers the exam to another teacher", (await sa.req(`/api/admin/exams/${e3}`, { method: "PATCH", json: { ownerId: t2id } })).ok);
+  ok("the new owner now sees it", (await t2.req("/api/admin/exams")).exams.some((x) => x.id === e3));
+  ok("the previous owner no longer does", !(await t1.req("/api/admin/exams")).exams.some((x) => x.id === e3));
+
+  // move a section (students and exams) to another teacher, and assign students that are on nobody's list
+  const mv = await sa.req("/api/admin/sections/reassign", { json: { fromAdminId: t1id, fromSection: secA, toAdminId: t2id, toSection: `Moved-${run}`, moveExams: true } });
+  ok("a super admin moves a whole section to another teacher", mv.ok && mv.students === 3);
+  ok("the students are on the new teacher's list in the new section", (await t2.req(`/api/admin/students?section=${encodeURIComponent("Moved-" + run)}`)).total === 3);
+  ok("they are gone from the old teacher's list", (await t1.req(`/api/admin/students?section=${encodeURIComponent(secA)}`)).total === 0);
+  ok("nothing was deleted: the students still exist", Number(sql(`select count(*) from "Student" where "studentId" like 'C_-${run}'`)) === 3);
+  ok("a teacher cannot move sections (403)", (await t1.req("/api/admin/sections/reassign", { json: { fromAdminId: t2id, fromSection: null, toAdminId: t1id, toSection: "x" } })).status === 403);
+  ok("sections cannot be moved to a super admin", !(await sa.req("/api/admin/sections/reassign", { json: { fromAdminId: t2id, fromSection: `Moved-${run}`, toAdminId: sql(`select id from "Admin" where role='super' limit 1`), toSection: "x" } })).ok);
+  sql(`insert into "Student"(id,"studentId",name) values ('un1-${run}','U1-${run}','Una One'),('un2-${run}','U2-${run}','Una Two')`);
+  ok("students on nobody's list show up for the super admin", (await sa.req("/api/admin/sections")).unassigned >= 2);
+  ok("...and are listed when opened", (await sa.req("/api/admin/students?unassigned=1&q=" + run)).total === 2);
+  ok("a teacher cannot see them", (await t2.req(`/api/admin/students?q=U1-${run}`)).total === 0);
+  const asg = await sa.req("/api/admin/sections/reassign", { json: { fromAdminId: "unassigned", fromSection: null, toAdminId: t2id, toSection: `Assigned-${run}` } });
+  ok("a super admin assigns them to a teacher's section", asg.ok && (await t2.req(`/api/admin/students?section=${encodeURIComponent("Assigned-" + run)}`)).total >= 2);
+  const rep3 = await t2.req(`/api/admin/exams/${e3}/report-data`);
+  ok("the report data names the exam's section", rep3.ok && rep3.exam.section === secA, JSON.stringify(rep3.exam));
 
   // --- revocation
   const tid = sql(`select id from "Admin" where email='${mail(1)}'`);

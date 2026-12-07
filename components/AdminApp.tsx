@@ -166,70 +166,184 @@ function Settings() {
   );
 }
 
+function useSections() {
+  const [sections, setSections] = useState<any[]>([]); const [unassigned, setUnassigned] = useState(0);
+  const reload = useCallback(async () => { const r = await api("/api/admin/sections"); if (r.ok) { setSections(r.sections); setUnassigned(r.unassigned ?? 0); } }, []);
+  useEffect(() => { reload(); }, [reload]);
+  return { sections, unassigned, reload };
+}
+
+const NONE = "__none__";
+
 function Students({ isSuper }: { isSuper: boolean }) {
-  const [list, setList] = useState<any[]>([]);
-  const [msg, setMsg] = useState("");
+  const { sections, unassigned, reload: reloadSections } = useSections();
+  const [view, setView] = useState<{ adminId?: string; section?: string; teacher?: string; unassigned?: boolean } | null>(null); // super: which section is open
+  const [filter, setFilter] = useState<string>("");                                                                            // teacher: section filter ("" = all)
+  const [list, setList] = useState<any[]>([]); const [msg, setMsg] = useState("");
   const [q, setQ] = useState(""); const [page, setPage] = useState(1); const [total, setTotal] = useState(0);
-  const load = useCallback(async () => { const r = await api(`/api/admin/students?q=${encodeURIComponent(q)}&page=${page}`); if (r.ok) { setList(r.students); setTotal(r.total); } }, [q, page]);
+  const [moving, setMoving] = useState<{ fromAdminId: string; fromSection: string | null; label: string } | null>(null);
+  const [teacherFilter, setTeacherFilter] = useState("");
+  const teacherOptions = [...new Map(sections.map((x) => [x.adminId, x.teacher])).entries()];
+  const shownSections = teacherFilter ? sections.filter((x) => x.adminId === teacherFilter) : sections;
+
+  const ownSections = [...new Set(sections.map((s) => s.section).filter(Boolean))] as string[];
+  const load = useCallback(async () => {
+    const p = new URLSearchParams({ q, page: String(page) });
+    if (isSuper) {
+      if (view?.unassigned) p.set("unassigned", "1");
+      else if (view?.adminId) { p.set("adminId", view.adminId); p.set("section", view.section ?? NONE); }
+      else if (!q) { setList([]); setTotal(0); return; } // super admins never get one giant list: pick a section or search
+    } else if (filter) p.set("section", filter);
+    const r = await api(`/api/admin/students?${p}`); if (r.ok) { setList(r.students); setTotal(r.total); }
+  }, [q, page, view, filter, isSuper]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
-  const [file, setFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-  async function upload() {
+  const refresh = () => { load(); reloadSections(); };
+
+  const [file, setFile] = useState<File | null>(null); const [uploading, setUploading] = useState(false);
+  async function upload(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const f = new FormData(e.currentTarget); const section = String(f.get("section") ?? "");
     if (!file) return setMsg("Choose a file first");
     setUploading(true); setMsg("Uploading…");
-    const fd = new FormData(); fd.append("file", file);
+    const fd = new FormData(); fd.append("file", file); fd.append("section", section);
     const r = await api("/api/admin/students/upload", { form: fd });
     setUploading(false);
-    setMsg(r.ok ? `Done: ${r.created} added, ${r.updated} updated, emails added/changed ${r.emailChanged}. ${r.errors?.join("; ") ?? ""}` : r.error);
-    if (r.ok) { setFile(null); (document.getElementById("rosterFile") as HTMLInputElement).value = ""; }
-    load();
+    setMsg(r.ok ? `Done: ${r.created} new, ${r.updated} already existed, all placed in section "${r.section}". ${r.errors?.join("; ") ?? ""}` : r.error);
+    if (r.ok) { setFile(null); (document.getElementById("rosterFile") as HTMLInputElement).value = ""; refresh(); }
   }
   async function addOne(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const r = await api("/api/admin/students", { json: { studentId: f.get("studentId"), name: f.get("name"), email: f.get("email") } });
-    setMsg(r.ok ? "Student added" : r.error);
-    if (r.ok) { (e.target as HTMLFormElement).reset(); load(); }
+    e.preventDefault(); const form = e.currentTarget; const f = new FormData(form);
+    const r = await api("/api/admin/students", { json: { studentId: f.get("studentId"), name: f.get("name"), email: f.get("email"), section: f.get("section") } });
+    setMsg(r.ok ? "Student added" : r.error); if (r.ok) { form.reset(); refresh(); }
   }
   async function setEmail(s: any) {
-    const email = prompt(`Email for ${s.name} (empty to remove):`, s.email ?? "");
-    if (email === null) return;
-    const r = await api(`/api/admin/students/${s.id}`, { method: "PATCH", json: { email } });
-    setMsg(r.ok ? "Updated" : r.error); load();
+    const email = prompt(`Email for ${s.name} (empty to remove):`, s.email ?? ""); if (email === null) return;
+    const r = await api(`/api/admin/students/${s.id}`, { method: "PATCH", json: { email } }); setMsg(r.ok ? "Updated" : r.error); load();
   }
+  async function setSection(s: any) {
+    const section = prompt(`Section for ${s.name}:`, s.section ?? ""); if (section === null) return;
+    const r = await api(`/api/admin/students/${s.id}`, { method: "PATCH", json: { section } }); setMsg(r.ok ? "Section changed" : r.error); refresh();
+  }
+  async function remove(s: any) {
+    if (!confirm(isSuper ? "Delete this student and their attempts from ALL exams?" : "Remove this student from your list and your exams?")) return;
+    await api(`/api/admin/students/${s.id}`, { method: "DELETE" }); refresh();
+  }
+  const pager = (
+    <div className="row" style={{ marginTop: 10 }}><button className="sec small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="muted">Page {page} of {Math.max(1, Math.ceil(total / 50))}</span><button className="sec small" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</button></div>
+  );
+  const rows = (showWhere: boolean) => (
+    <table><thead><tr><th>ID</th><th>Name</th><th>Email</th>{showWhere && <th>Teacher</th>}<th>Section</th><th /></tr></thead><tbody>
+      {list.map((s) => <tr key={s.id + (s.adminId ?? "")}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}</td>{showWhere && <td>{s.teacher ?? "—"}</td>}<td>{s.section ?? <span className="muted">—</span>}</td>
+        <td><button className="sec small" onClick={() => setEmail(s)}>Edit email</button>{" "}
+          {!isSuper && <button className="sec small" onClick={() => setSection(s)}>Change section</button>}{" "}
+          <button className="danger small" onClick={() => remove(s)}>{isSuper ? "Delete" : "Remove"}</button></td></tr>)}
+    </tbody></table>
+  );
+
+  // ---------------- super admin: sections first ----------------
+  if (isSuper) {
+    return (
+      <>
+        <div className="card">
+          {!view ? (
+            <>
+              <h2>Sections</h2>
+              <p className="muted">Open one section at a time. Teachers upload their own class lists into sections; you supervise them here. Use <b>Move</b> to hand a section (and optionally its exams) to another teacher.</p>
+              <div className="row" style={{ margin: "8px 0" }}>
+                <select value={teacherFilter} onChange={(e) => setTeacherFilter(e.target.value)} style={{ width: 260 }}><option value="">All teachers ({teacherOptions.length})</option>{teacherOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+                <span className="muted">{shownSections.length} section{shownSections.length === 1 ? "" : "s"}</span>
+              </div>
+              <table><thead><tr><th>Teacher</th><th>Section</th><th>Students</th><th>Exams</th><th /></tr></thead><tbody>
+                {shownSections.map((s) => <tr key={s.adminId + (s.section ?? "")}><td>{s.teacher}{s.teacherRole === "super" && <span className="pill warn" style={{ marginLeft: 6 }}>super admin's own list</span>}</td><td>{s.section ?? <span className="muted">(no section)</span>}</td><td>{s.students}</td><td>{s.exams}</td>
+                  <td><button className="small" onClick={() => { setPage(1); setView({ adminId: s.adminId, section: s.section ?? NONE, teacher: s.teacher }); }}>Open</button>{" "}
+                    <button className="sec small" onClick={() => setMoving({ fromAdminId: s.adminId, fromSection: s.section, label: `${s.teacher} · ${s.section ?? "(no section)"}` })}>Move…</button></td></tr>)}
+                {unassigned > 0 && !teacherFilter && <tr><td><i>No teacher</i></td><td className="muted">(on nobody's list)</td><td>{unassigned}</td><td>—</td>
+                  <td><button className="small" onClick={() => { setPage(1); setView({ unassigned: true, teacher: "No teacher" }); }}>Open</button>{" "}
+                    <button className="sec small" onClick={() => setMoving({ fromAdminId: "unassigned", fromSection: null, label: "students on nobody's list" })}>Assign…</button></td></tr>}
+                {sections.length === 0 && unassigned === 0 && <tr><td colSpan={5} className="muted">No students yet. Invite a teacher; they upload their class lists into sections.</td></tr>}
+              </tbody></table>
+              <label>Find a student anywhere (ID, name or email)</label>
+              <input placeholder="Type to search all sections" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+            </>
+          ) : (
+            <>
+              <div className="row"><button className="sec small" onClick={() => { setView(null); setQ(""); setPage(1); }}>← All sections</button>
+                <h2 className="grow" style={{ margin: 0 }}>{view.teacher}{view.unassigned ? "" : ` · ${view.section === NONE ? "(no section)" : view.section}`} ({total})</h2></div>
+              <input placeholder="Search in this section" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} style={{ margin: "10px 0" }} />
+            </>
+          )}
+          {msg && <div className="muted" style={{ margin: "8px 0" }}>{msg}</div>}
+          {(view || q) && <>{rows(!view)}{pager}</>}
+        </div>
+        {moving && <MovePanel from={moving} close={() => setMoving(null)} done={(m) => { setMsg(m); setMoving(null); setView(null); reloadSections(); }} />}
+      </>
+    );
+  }
+
+  // ---------------- teacher ----------------
   return (
     <div className="card">
-      <h2>{isSuper ? "All students" : "Your students"} ({total})</h2>
-      <p className="muted">Upload the teacher-portal student list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd or @s.diu.edu.bd). Students without an email register it themselves at first login. Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
-      <div className="row">
+      <h2>Your students ({total})</h2>
+      <p className="muted">Put every class in a <b>section</b> (for example <code>67 B</code>). Upload the teacher-portal student-list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd or @s.diu.edu.bd). Students without an email register it themselves at first login.</p>
+      <datalist id="mySections">{ownSections.map((s) => <option key={s} value={s} />)}</datalist>
+      <form className="row" onSubmit={upload}>
         <input id="rosterFile" className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        <button disabled={!file || uploading} onClick={upload}>{uploading ? "Uploading…" : "Upload list"}</button>
-      </div>
+        <input name="section" list="mySections" placeholder="Section, e.g. 67 B" required style={{ width: 180 }} />
+        <button disabled={!file || uploading}>{uploading ? "Uploading…" : "Upload list"}</button>
+      </form>
       <form className="row" onSubmit={addOne} style={{ margin: "12px 0" }}>
         <input className="grow" name="studentId" placeholder="Student ID" required />
         <input className="grow" name="name" placeholder="Name" required />
         <input className="grow" name="email" type="email" placeholder="Email (optional)" />
+        <input name="section" list="mySections" placeholder="Section" required style={{ width: 130 }} />
         <button>Add student</button>
       </form>
       {msg && <div className="muted" style={{ margin: "8px 0" }}>{msg}</div>}
-      <input placeholder="Search by ID, name or email" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} style={{ margin: "8px 0" }} />
-      <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th /></tr></thead><tbody>
-        {list.map((s) => <tr key={s.id}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}</td>
-          <td><button className="sec small" onClick={() => setEmail(s)}>Edit email</button> <button className="danger small" onClick={async () => { if (confirm(isSuper ? "Delete this student and their attempts from ALL exams?" : "Remove this student from your list and your exams?")) { await api(`/api/admin/students/${s.id}`, { method: "DELETE" }); load(); } }}>{isSuper ? "Delete" : "Remove"}</button></td></tr>)}
-      </tbody></table>
-      <div className="row" style={{ marginTop: 10 }}><button className="sec small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="muted">Page {page} of {Math.max(1, Math.ceil(total / 50))}</span><button className="sec small" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</button></div>
+      <div className="row" style={{ margin: "8px 0" }}>
+        <select value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }} style={{ width: 220 }}>
+          <option value="">All my sections</option>
+          {sections.map((s) => <option key={s.section ?? NONE} value={s.section ?? NONE}>{s.section ?? "(no section)"} ({s.students})</option>)}
+        </select>
+        <input className="grow" placeholder="Search by ID, name or email" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+      </div>
+      {rows(false)}{pager}
+    </div>
+  );
+}
+
+/** Super admin: move a section (or the unassigned students) to a teacher. Nothing is deleted. */
+function MovePanel({ from, close, done }: { from: { fromAdminId: string; fromSection: string | null; label: string }; close: () => void; done: (msg: string) => void }) {
+  const [teachers, setTeachers] = useState<any[]>([]); const [to, setTo] = useState(""); const [section, setSection] = useState(from.fromSection ?? ""); const [exams, setExams] = useState(true); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { api("/api/admin/admins").then((r) => r.ok && setTeachers(r.admins.filter((a: any) => a.role === "teacher" && a.active))); }, []);
+  return (
+    <div className="card" style={{ borderColor: "#3b5bdb", borderWidth: 2 }}>
+      <h2>Move: {from.label}</h2>
+      <p className="muted">The students go on the chosen teacher's list in the chosen section. Results, attempts and photos are untouched.</p>
+      <div className="row">
+        <select className="grow" value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose the receiving teacher…</option>{teachers.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.email})</option>)}</select>
+        <input className="grow" placeholder="Section name there, e.g. 67 B" value={section} onChange={(e) => setSection(e.target.value)} />
+      </div>
+      {from.fromAdminId !== "unassigned" && <label className="opt"><input type="checkbox" checked={exams} onChange={(e) => setExams(e.target.checked)} />Also hand over this section's exams to that teacher</label>}
+      {teachers.length === 0 && <div className="err">There is no active teacher yet. Invite one in the Teachers tab first.</div>}
+      {err && <div className="err">{err}</div>}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button disabled={!to || !section.trim() || busy} onClick={async () => { setBusy(true); const r = await api("/api/admin/sections/reassign", { json: { fromAdminId: from.fromAdminId, fromSection: from.fromSection, toAdminId: to, toSection: section, moveExams: exams } }); setBusy(false); r.ok ? done(`Moved ${r.students} students${r.examsMoved ? ` and ${r.examsMoved} exam(s)` : ""}.`) : setErr(r.error); }}>{busy ? "Moving…" : "Move"}</button>
+        <button className="sec" onClick={close}>Cancel</button>
+      </div>
     </div>
   );
 }
 
 function Exams({ isSuper }: { isSuper: boolean }) {
+  const { sections } = useSections();
+  const [secFilter, setSecFilter] = useState("");
   const [list, setList] = useState<any[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => { const r = await api("/api/admin/exams"); if (r.ok) setList(r.exams); }, []);
+  const load = useCallback(async () => { const r = await api(`/api/admin/exams${secFilter ? `?section=${encodeURIComponent(secFilter)}` : ""}`); if (r.ok) setList(r.exams); }, [secFilter]);
   useEffect(() => { load(); }, [load]);
-  if (sel) return <ExamDetail id={sel} back={() => { setSel(null); load(); }} />;
+  const sectionNames = [...new Set(sections.map((x) => x.section).filter(Boolean))] as string[];
+  if (sel) return <ExamDetail id={sel} isSuper={isSuper} back={() => { setSel(null); load(); }} />;
   async function create(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setMsg("Extracting sources…");
     const fd = new FormData(e.currentTarget);
@@ -241,14 +355,17 @@ function Exams({ isSuper }: { isSuper: boolean }) {
   }
   return (
     <>
-      <div className="card"><h2>Exams</h2>
-        <table><thead><tr><th>Title</th>{isSuper && <th>Owner</th>}<th>Status</th><th>Time</th><th>Marks</th><th>Enrolled</th><th>Attempts</th><th /></tr></thead><tbody>
-          {list.map((x) => <tr key={x.id}><td>{x.title}</td>{isSuper && <td className="muted">{x.owner?.name ?? "—"}</td>}<td><span className={"pill " + (x.status === "published" ? "good" : "")}>{x.status}</span></td><td>{x.durationMin}m</td><td>{x.totalMarks}</td><td>{x._count.enrollments}</td><td>{x._count.attempts}</td><td><button className="small" onClick={() => setSel(x.id)}>Manage</button></td></tr>)}
+      <div className="card"><div className="row" style={{ justifyContent: "space-between" }}><h2>{isSuper ? "All exams" : "Your exams"}</h2>
+          <select value={secFilter} onChange={(e) => setSecFilter(e.target.value)} style={{ width: 220 }}><option value="">All sections</option>{sectionNames.map((n) => <option key={n} value={n}>{n}</option>)}<option value="__none__">(no section)</option></select></div>
+        <table><thead><tr><th>Title</th><th>Section</th>{isSuper && <th>Owner</th>}<th>Status</th><th>Time</th><th>Marks</th><th>Enrolled</th><th>Attempts</th><th /></tr></thead><tbody>
+          {list.map((x) => <tr key={x.id}><td>{x.title}</td><td>{x.section ?? <span className="muted">—</span>}</td>{isSuper && <td className="muted">{x.owner?.name ?? "—"}</td>}<td><span className={"pill " + (x.status === "published" ? "good" : "")}>{x.status}</span></td><td>{x.durationMin}m</td><td>{x.totalMarks}</td><td>{x._count.enrollments}</td><td>{x._count.attempts}</td><td><button className="small" onClick={() => setSel(x.id)}>Manage</button></td></tr>)}
         </tbody></table>
       </div>
+      {isSuper ? <div className="card muted">Super admins supervise: teachers create and run exams. To run an exam yourself, invite a teacher account (Teachers tab). An existing exam can be handed to a teacher from its page ("Transfer to teacher").</div> : (
       <form className="card" onSubmit={create}>
         <h2>Create exam</h2>
         <label>Title</label><input name="title" required />
+        <label>Section (optional: which of your classes this exam is for)</label><input name="section" list="examSections" placeholder="e.g. 67 B" /><datalist id="examSections">{sectionNames.map((n) => <option key={n} value={n} />)}</datalist>
         <label>Source material (slides, PDFs, DOCX, TXT)</label><input name="files" type="file" multiple accept=".pdf,.pptx,.docx,.txt,.md" />
         <label>…or paste text</label><textarea name="pastedText" />
         <label>Question pattern & marks distribution</label>
@@ -264,12 +381,12 @@ function Exams({ isSuper }: { isSuper: boolean }) {
         <label className="opt"><input type="checkbox" name="autoDisqualify" />Auto-disqualify when max violations is reached (otherwise only flagged for review)</label>
         {msg && <div className="muted">{msg}</div>}
         <div style={{ marginTop: 12 }}><button disabled={busy}>Create exam</button></div>
-      </form>
+      </form>)}
     </>
   );
 }
 
-function ExamDetail({ id, back }: { id: string; back: () => void }) {
+function ExamDetail({ id, back, isSuper }: { id: string; back: () => void; isSuper: boolean }) {
   const [d, setD] = useState<any>(null);
   const [results, setResults] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
@@ -288,7 +405,9 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
   return (
     <>
       <div className="card">
-        <div className="row"><button className="sec small" onClick={back}>← Back</button><h2 className="grow" style={{ margin: 0 }}>{e.title}</h2><span className={"pill " + (e.status === "published" ? "good" : "")}>{e.status}</span></div>
+        <div className="row"><button className="sec small" onClick={back}>← Back</button><h2 className="grow" style={{ margin: 0 }}>{e.title}{e.section ? <span className="muted"> · Section {e.section}</span> : null}</h2><span className={"pill " + (e.status === "published" ? "good" : "")}>{e.status}</span></div>
+        {d.owner && <p className="muted" style={{ margin: "6px 0" }}>Owner: <b>{d.owner.name}</b> ({d.owner.email})</p>}
+        {isSuper && <Transfer id={id} ownerId={e.ownerId} reload={load} />}
         <div className="row" style={{ margin: "8px 0" }}>
           <label className="opt"><input type="checkbox" checked={e.requireCamera} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { requireCamera: ev.target.checked } }))} />Require webcam</label>
           <label className="opt"><input type="checkbox" checked={e.autoDisqualify} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { autoDisqualify: ev.target.checked } }))} />Auto-disqualify at max violations ({e.maxStrikes})</label>
@@ -302,7 +421,7 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
         </div>
         {msg && <div className="muted" style={{ marginTop: 10 }}>{msg}</div>}
       </div>
-      <Enrollment id={id} count={d.enrolled} reload={load} />
+      <Enrollment id={id} count={d.enrolled} reload={load} isSuper={isSuper} defaultSection={e.section ?? ""} ownerId={e.ownerId} />
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between" }}><h2>Email invites</h2>
           <button disabled={busy} onClick={() => run("Send pending invites", () => api(`/api/admin/exams/${id}/invites`, { json: {} }))}>Send all unsent / failed</button></div>
@@ -386,7 +505,9 @@ function AttemptView({ id, back, total }: { id: string; back: () => void; total:
   );
 }
 
-function Enrollment({ id, count, reload }: { id: string; count: number; reload: () => void }) {
+function Enrollment({ id, count, reload, isSuper, defaultSection, ownerId }: { id: string; count: number; reload: () => void; isSuper: boolean; defaultSection: string; ownerId: string | null }) {
+  const { sections } = useSections();
+  const [pick, setPick] = useState(""); const [uploadSection, setUploadSection] = useState(defaultSection);
   const [msg, setMsg] = useState(""); const [list, setList] = useState<any[] | null>(null); const [file, setFile] = useState<File | null>(null); const [busy, setBusy] = useState(false);
   async function post(body: object | FormData) {
     setBusy(true); setMsg("Working…");
@@ -400,10 +521,15 @@ function Enrollment({ id, count, reload }: { id: string; count: number; reload: 
     <div className="card"><h2>Students in this exam ({count})</h2>
       <p className="muted">Only enrolled students can see and take this exam. {count === 0 && <b style={{ color: "#c92a2a" }}>Nobody is enrolled yet.</b>}</p>
       <div className="row">
-        <input className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        <button disabled={!file || busy} onClick={() => { const fd = new FormData(); fd.append("file", file!); post(fd); }}>Upload class list &amp; enroll</button>
-        <button className="sec" disabled={busy} onClick={() => confirm("Enroll every student on your list?") && post({ mode: "all" })}>Enroll all my students</button>
+        <select className="grow" value={pick} onChange={(e) => setPick(e.target.value)}><option value="">Enroll a whole section…</option>{sections.filter((x) => !ownerId || x.adminId === ownerId).map((x) => <option key={(x.adminId ?? "") + (x.section ?? "")} value={x.section ?? "__none__"}>{x.section ?? "(no section)"} ({x.students} students)</option>)}</select>
+        <button disabled={!pick || busy} onClick={() => post({ mode: "section", section: pick })}>Enroll this section</button>
+        <button className="sec" disabled={busy} onClick={() => confirm("Enroll every student on the exam owner's list?") && post({ mode: "all" })}>Enroll all</button>
       </div>
+      {!isSuper && <div className="row" style={{ marginTop: 10 }}>
+        <input className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <input list="enrollSections" value={uploadSection} onChange={(e) => setUploadSection(e.target.value)} placeholder="Section for this list" style={{ width: 170 }} /><datalist id="enrollSections">{[...new Set(sections.map((x) => x.section).filter(Boolean))].map((n) => <option key={n as string} value={n as string} />)}</datalist>
+        <button disabled={!file || !uploadSection.trim() || busy} onClick={() => { const fd = new FormData(); fd.append("file", file!); fd.append("section", uploadSection); post(fd); }}>Upload class list &amp; enroll</button>
+      </div>}
       <div className="row" style={{ marginTop: 10 }}>
         <textarea id={`ids-${id}`} className="grow" style={{ minHeight: 60 }} placeholder="…or paste student IDs (space, comma or new line separated)" />
         <button className="sec" disabled={busy} onClick={() => post({ mode: "ids", text: (document.getElementById(`ids-${id}`) as HTMLTextAreaElement).value })}>Enroll these IDs</button>
@@ -446,5 +572,18 @@ function RedeemForm({ prefill, back, done }: { prefill: { email: string; code: s
       {err && <div className="err">{err}</div>}
       <div className="row" style={{ marginTop: 12 }}><button>Set password and log in</button><button type="button" className="sec small" onClick={back}>Back</button></div>
     </form>
+  );
+}
+
+/** Super admin: hand an exam to a teacher (e.g. exams that were created before super admins stopped running exams). */
+function Transfer({ id, ownerId, reload }: { id: string; ownerId: string | null; reload: () => void }) {
+  const [teachers, setTeachers] = useState<any[]>([]); const [to, setTo] = useState(""); const [msg, setMsg] = useState("");
+  useEffect(() => { api("/api/admin/admins").then((r) => r.ok && setTeachers(r.admins.filter((a: any) => a.role === "teacher" && a.active && a.id !== ownerId))); }, [ownerId]);
+  return (
+    <div className="row" style={{ margin: "6px 0" }}>
+      <select value={to} onChange={(e) => setTo(e.target.value)} style={{ width: 280 }}><option value="">Transfer to teacher…</option>{teachers.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.email})</option>)}</select>
+      <button className="sec small" disabled={!to} onClick={async () => { if (!confirm("Transfer this exam (with all its attempts and results) to the chosen teacher? They will see it; you keep supervising it.")) return; const r = await api(`/api/admin/exams/${id}`, { method: "PATCH", json: { ownerId: to } }); setMsg(r.ok ? "Transferred" : r.error); if (r.ok) { setTo(""); reload(); } }}>Transfer</button>
+      {msg && <span className="muted">{msg}</span>}
+    </div>
   );
 }
