@@ -25,11 +25,18 @@ With `SMTP_HOST` empty, login PINs and exam links are printed in the terminal ru
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | SMTP login of the sender mailbox. All mail is sent from `bappy.cse0640.c@diu.edu.bd` (`MAIL_FROM`, also editable in Admin → Settings). Use that mailbox's app password. Without `SMTP_HOST`, mail is only logged (dev mode). |
 | `DATABASE_URL`, `DIRECT_URL` | PostgreSQL (pooled / direct). See `DEPLOY.md` for the Vercel deployment steps. |
 
+## Accounts and roles
+- **Super admin**: manages teachers, global settings (email on/off, sender, site URL), sees every exam, the audit log, and can delete students.
+- **Teacher**: creates and runs their own exams, enrolls their students, grades and reviews; sees only their own exams, results and webcam photos.
+- First start: the super admin is created from `ADMIN_EMAIL` + `ADMIN_PASSWORD`. Log in, change the password (Account tab), then add teachers (Teachers tab). New accounts get a one-time temporary password and must choose their own at first login. Disabling an account or resetting its password signs it out immediately.
+- Students are a shared roster; each exam has its own **enrolled** list (upload a class list PDF/CSV/XLSX, paste IDs, or enroll all). A student only sees exams they are enrolled in.
+
 ## Workflow
 1. **Settings** – toggle *Email enabled*. Off: ID-only login. On: students with an email get an emailed 6-digit code at login and an exam link; students without an email still log in by ID.
 2. **Students** – upload the teacher-portal student-list **PDF** (lines like `263-10-051 Name`) or a CSV/XLSX with `id,name,email`. Students without an email register one themselves at first login: ID → enter a `@diu.edu.bd` email → temporary PIN sent there → email saved permanently (only after the PIN is verified). Later logins send the PIN to the saved email. Admin can edit/clear an email; a new or changed email automatically gets the link of every published exam. Emails not ending in `@diu.edu.bd` are rejected everywhere (`ALLOWED_EMAIL_DOMAIN`).
 3. **Exams** – upload slides/PDF/DOCX, describe the pattern, marks distribution and evaluation criteria. *Generate unique papers* pre-generates a different paper per student (otherwise generated on first start). *Publish* emails the link to every student with an email.
-4. **Results** – MCQs graded exactly on the server, written answers by AI; feedback, proctoring timeline; override score, re-grade, *Grade all ungraded*, disqualify/reinstate, allow retake. **Download PDF** lists every student who attempted: ID, name, email, marks. Attempts left open past the deadline are auto-closed using the last autosave.
+4. **Full report** – the report page (Results → "Full report") has one page per student: their unique paper, answers, marks, webcam photos, and the reason for disqualification with the exact violations. Click "Print / Save as PDF". "Quick PDF" is a one-page marks list.
+5. **Results** – MCQs graded exactly on the server, written answers by AI; feedback, proctoring timeline; override score, re-grade, *Grade all ungraded*, disqualify/reinstate, allow retake. **Download PDF** lists every student who attempted: ID, name, email, marks. Attempts left open past the deadline are auto-closed using the last autosave.
 
 ## Anti-cheating
 Per-student papers · answer keys never sent to the browser · server-side timer · single active session per student · same exam cannot be open in two tabs · fullscreen enforcement · tab/window-switch detection · content hidden when the window loses focus, the cursor leaves the page, or a screenshot key is pressed (stays hidden until the student clicks Return) · screenshot signals: PrintScreen, Cmd+Shift+3/4/5/6, Win/Cmd+Shift+S, Ctrl+Shift+S · copy/cut/paste/context-menu/print blocking · DevTools shortcuts · automated browsers and extra monitors refused (extra monitors also detected mid-exam) · **webcam (optional, per exam: off unless you tick "Require webcam"): preview shown to the student, a photo every 30-50 s saved for the teacher, exam cannot start without camera permission, camera turned off or covered counts as a violation, optional face count where the browser supports it** · phones and tablets are allowed (they need the camera) · network-address change and long offline gaps logged · per-student watermark with timestamp · paste-burst detection · atomic violation strikes (max one per 2.5 s) with optional auto-disqualify · full event timeline for the teacher.
@@ -38,3 +45,10 @@ Per-student papers · answer keys never sent to the browser · server-side timer
 
 ## Webcam privacy
 Photos are stored in the database (about 10 KB each) only for the teacher's review and are deleted with the exam. Tell students beforehand that their camera will be used, and delete the exam (or the student) once results are final. Camera access needs HTTPS, which Vercel provides.
+
+## Operations
+- `GET /api/health` – uptime check (200 when the app and database respond). Point an uptime monitor at it.
+- `GET /api/cron/cleanup` – daily job (see `vercel.json`) that deletes expired PINs/rate-limit rows, old mail logs and webcam photos older than `SNAPSHOT_RETENTION_DAYS`. Requires `CRON_SECRET`.
+- Settings tab (super admin) lists missing/weak server configuration. Admin actions are recorded in the Audit tab.
+- `npm test` runs unit tests; `npm run typecheck`; CI (`.github/workflows/ci.yml`) also builds against a fresh Postgres, applying every migration.
+- Backups: use your database provider's point-in-time recovery (Neon keeps history; check your plan's window).

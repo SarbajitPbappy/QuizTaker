@@ -96,6 +96,9 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
     report("session_start", `${navigator.platform} | ${screen.width}x${screen.height} | ${navigator.userAgent}`.slice(0, 290));
   }
 
+  // printing the exam page is blocked (CSS only applies while this class is present)
+  useEffect(() => { document.body.classList.add("exam-mode"); return () => document.body.classList.remove("exam-mode"); }, []);
+
   // The same attempt must not be open in two tabs/windows.
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;

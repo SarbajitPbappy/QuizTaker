@@ -1,11 +1,14 @@
-import { requireAdmin, ok, handle } from "@/lib/api";
+import { guard, ok, fail, handle } from "@/lib/api";
 import { sendPendingInvites } from "@/lib/invites";
+import { examFor } from "@/lib/access";
 import { db } from "@/lib/db";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const d = await requireAdmin(); if (d) return d;
+  const g = await guard();
+  if (g.err) return g.err;
   try {
     const { id } = await params;
+    if (!(await examFor(g.admin, id))) return fail("Exam not found", 404);
     const body = await req.json().catch(() => ({}));
     if (body.studentId) {
       // explicit resend of one student's invite

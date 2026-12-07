@@ -51,19 +51,22 @@ export function parseRoster(buf: Buffer): { rows: RosterRow[]; errors: string[] 
 
 export async function importRoster(rows: RosterRow[]) {
   let created = 0, updated = 0, emailChanged = 0;
+  const ids: string[] = []; // database ids of every student in the file (used to enroll them in an exam)
   for (const r of rows) {
     const ex = await db.student.findUnique({ where: { studentId: r.studentId } });
     if (!ex) {
       const s = await db.student.create({ data: r });
+      ids.push(s.id);
       created++;
       if (r.email) { emailChanged++; await onEmailChanged(s.id); }
     } else {
       // An empty email cell in a re-upload does not erase an existing email.
       const newEmail = r.email ?? ex.email;
       await db.student.update({ where: { id: ex.id }, data: { name: r.name, email: newEmail } });
+      ids.push(ex.id);
       updated++;
       if (newEmail && newEmail !== ex.email) { emailChanged++; await onEmailChanged(ex.id); }
     }
   }
-  return { created, updated, emailChanged };
+  return { created, updated, emailChanged, ids };
 }

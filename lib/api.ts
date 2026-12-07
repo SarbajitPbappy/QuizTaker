@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
-import { isAdmin } from "./auth";
 import { ZodError } from "zod";
+import { getAdmin, type AdminUser } from "./auth";
 
 export const ok = (data: object = {}) => NextResponse.json({ ok: true, ...data });
 export const fail = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status });
 
-export async function requireAdmin(): Promise<NextResponse | null> {
-  return (await isAdmin()) ? null : fail("Admin login required", 401);
+type Guard = { admin: AdminUser; err?: undefined } | { admin?: undefined; err: NextResponse };
+
+/** Use: const g = await guard(); if (g.err) return g.err; const admin = g.admin; */
+export async function guard(role?: "super"): Promise<Guard> {
+  const admin = await getAdmin();
+  if (!admin) return { err: fail("Admin login required", 401) };
+  if (role === "super" && admin.role !== "super") return { err: fail("Only a super admin can do this", 403) };
+  return { admin };
 }
 
 export function handle(e: unknown) {

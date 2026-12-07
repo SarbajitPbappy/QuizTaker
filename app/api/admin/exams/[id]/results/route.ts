@@ -1,14 +1,17 @@
-import { requireAdmin, ok } from "@/lib/api";
+import { guard, ok, fail } from "@/lib/api";
 import { db } from "@/lib/db";
+import { examFor } from "@/lib/access";
 import { sweepExpired } from "@/lib/attempts";
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
-  const d = await requireAdmin(); if (d) return d;
+  const g = await guard();
+  if (g.err) return g.err;
   const { id } = await params;
+  if (!(await examFor(g.admin, id))) return fail("Exam not found", 404);
   await sweepExpired(id);
   const attempts = await db.attempt.findMany({
     where: { examId: id },
-    include: { student: { select: { studentId: true, name: true } }, _count: { select: { events: { where: { strike: true } } } } },
+    include: { student: { select: { studentId: true, name: true } } },
     orderBy: { student: { studentId: "asc" } },
   });
   return ok({

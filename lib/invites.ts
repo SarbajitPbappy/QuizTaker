@@ -2,9 +2,9 @@ import { db } from "./db";
 import { getSettings } from "./settings";
 import { sendInviteMail } from "./mail";
 
-/** Make sure every student with an email has an Invite row for the exam; reset ones whose email changed. */
+/** Make sure every ENROLLED student with an email has an Invite row for the exam; reset ones whose email changed. */
 export async function syncInvites(examId: string) {
-  const students = await db.student.findMany({ where: { email: { not: null } } });
+  const students = await db.student.findMany({ where: { email: { not: null }, enrollments: { some: { examId } } } });
   for (const s of students) {
     if (!s.email) continue;
     const ex = await db.invite.findUnique({ where: { examId_studentId: { examId, studentId: s.id } } });
@@ -40,9 +40,9 @@ export async function sendPendingInvites(examId: string, onlyStudentId?: string)
   return { sent, failed };
 }
 
-/** Called when a student's email is added or changed: mails them the link of every published exam. */
+/** Called when a student's email is added or changed: mails them the link of every published exam they are enrolled in. */
 export async function onEmailChanged(studentDbId: string) {
-  const exams = await db.exam.findMany({ where: { status: "published" } });
+  const exams = await db.exam.findMany({ where: { status: "published", enrollments: { some: { studentId: studentDbId } } } });
   for (const e of exams) {
     await syncInvites(e.id);
     await sendPendingInvites(e.id, studentDbId);

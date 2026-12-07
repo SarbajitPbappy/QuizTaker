@@ -23,6 +23,7 @@ model Student {
   attempts    Attempt[]
   otps        Otp[]
   invites     Invite[]
+  enrollments ExamStudent[]
 }
 
 model Exam {
@@ -41,6 +42,11 @@ model Exam {
   createdAt     DateTime  @default(now())
   attempts      Attempt[]
   invites       Invite[]
+  enrollments   ExamStudent[]
+  ownerId       String?
+  owner         Admin?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId])
 }
 
 model Attempt {
@@ -62,6 +68,7 @@ model Attempt {
   student       Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
   events        Event[]
   snapshots     Snapshot[]
+  dqReason      String?
 
   @@unique([examId, studentId])
   @@index([studentId])
@@ -133,4 +140,40 @@ model Snapshot {
   attempt   Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 
   @@index([attemptId, createdAt])
+}
+
+model Admin {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         String    @default("teacher") // super | teacher
+  active       Boolean   @default(true)
+  tokenVersion Int       @default(0)         // bump to revoke every session of this admin
+  mustChange   Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  lastLoginAt  DateTime?
+  exams        Exam[]
+}
+
+model AdminLog {
+  id         String   @id @default(cuid())
+  adminId    String?
+  adminEmail String
+  action     String
+  target     String?
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model ExamStudent {
+  examId    String
+  studentId String
+  exam      Exam    @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([examId, studentId])
+  @@index([studentId])
 }

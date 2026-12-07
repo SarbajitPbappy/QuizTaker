@@ -1,3 +1,7 @@
 import { ok } from "@/lib/api";
-import { clearCookies } from "@/lib/auth";
-export async function POST() { await clearCookies(); return ok(); }
+import { clearAdminCookie } from "@/lib/auth";
+
+export async function POST() {
+  await clearAdminCookie();
+  return ok();
+}

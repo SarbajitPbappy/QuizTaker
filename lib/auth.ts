@@ -1,30 +1,65 @@
 import { cookies } from "next/headers";
 import { db } from "./db";
-import { sign, verify, safeEqual, randomToken } from "./crypto";
+import { sign, verify, randomToken } from "./crypto";
+import { hashPassword, verifyPassword } from "./password";
 
 const ADMIN_COOKIE = "qt_admin";
 const STUDENT_COOKIE = "qt_student";
 
-export function checkAdminPassword(pw: string): boolean {
-  const expected = process.env.ADMIN_PASSWORD;
-  return !!expected && safeEqual(pw, expected);
+export type AdminUser = { id: string; email: string; name: string; role: "super" | "teacher"; mustChange: boolean };
+
+const toUser = (a: { id: string; email: string; name: string; role: string; mustChange: boolean }): AdminUser => ({
+  id: a.id, email: a.email, name: a.name, role: a.role === "super" ? "super" : "teacher", mustChange: a.mustChange,
+});
+
+const DUMMY_HASH = hashPassword("not-a-real-password");
+
+/** First run: create the super admin from ADMIN_EMAIL / ADMIN_PASSWORD (env) when none exists yet. */
+async function ensureBootstrapAdmin() {
+  if (await db.admin.count({ where: { role: "super" } })) return;
+  const pw = process.env.ADMIN_PASSWORD;
+  if (!pw) return;
+  const email = (process.env.ADMIN_EMAIL || process.env.MAIL_FROM || "bappy.cse0640.c@diu.edu.bd").trim().toLowerCase();
+  const a = await db.admin.upsert({
+    where: { email },
+    update: { role: "super", active: true },
+    create: { email, name: "Super Admin", passwordHash: hashPassword(pw), role: "super" },
+  });
+  await db.exam.updateMany({ where: { ownerId: null }, data: { ownerId: a.id } }); // exams created before accounts existed
 }
 
-export async function setAdminCookie() {
-  (await cookies()).set(ADMIN_COOKIE, sign({ admin: true, exp: Date.now() + 8 * 3600_000 }), {
+/** Verifies credentials. Always runs a hash so timing does not reveal whether the email exists. */
+export async function loginAdmin(email: string, password: string) {
+  await ensureBootstrapAdmin();
+  const a = await db.admin.findUnique({ where: { email: email.trim().toLowerCase() } });
+  const good = a ? verifyPassword(password, a.passwordHash) : (verifyPassword(password, DUMMY_HASH), false);
+  if (!a || !good || !a.active) return null;
+  await db.admin.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
+  return { id: a.id, tokenVersion: a.tokenVersion, user: toUser(a) };
+}
+
+export async function setAdminCookie(a: { id: string; tokenVersion: number }) {
+  (await cookies()).set(ADMIN_COOKIE, sign({ a: a.id, v: a.tokenVersion, exp: Date.now() + 8 * 3600_000 }), {
     httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/",
   });
 }
 
-export async function isAdmin(): Promise<boolean> {
+/** The logged-in admin, or null. Deactivated accounts and revoked sessions (tokenVersion) are rejected. */
+export async function getAdmin(): Promise<AdminUser | null> {
   const t = (await cookies()).get(ADMIN_COOKIE)?.value;
-  return !!verify<{ admin: boolean }>(t)?.admin;
+  const data = verify<{ a: string; v: number }>(t);
+  if (!data?.a) return null;
+  const a = await db.admin.findUnique({ where: { id: data.a } });
+  if (!a || !a.active || a.tokenVersion !== data.v) return null;
+  return toUser(a);
 }
 
-export async function clearCookies() {
-  const c = await cookies();
-  c.delete(ADMIN_COOKIE);
-  c.delete(STUDENT_COOKIE);
+export async function clearAdminCookie() {
+  (await cookies()).delete(ADMIN_COOKIE);
+}
+
+export async function clearStudentCookie() {
+  (await cookies()).delete(STUDENT_COOKIE);
 }
 
 /** Creates a new login session; any previous session of this student becomes invalid. */

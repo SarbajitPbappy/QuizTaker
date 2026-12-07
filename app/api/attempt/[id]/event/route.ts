@@ -3,6 +3,7 @@ import { ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { getStudent } from "@/lib/auth";
 import { gradeAndSave } from "@/lib/attempts";
+import { autoDqReason } from "@/lib/dq";
 
 // Which client-reported events count as a strike. The rest are logged for the reviewer only.
 const STRIKE = new Set(["tab_hidden", "fullscreen_exit", "printscreen", "screenshot_shortcut", "devtools", "paste", "copy", "cut", "window_blur", "print", "multi_monitor", "camera_off", "camera_blocked"]);
@@ -35,7 +36,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const strikes = fresh.strikes;
     let status = a.status;
     if (strike && a.exam.autoDisqualify && strikes >= a.exam.maxStrikes) {
-      await db.attempt.update({ where: { id }, data: { status: "disqualified", submittedAt: new Date() } });
+      const counted = await db.event.findMany({ where: { attemptId: id, strike: true }, select: { type: true, detail: true, createdAt: true, strike: true } });
+      await db.attempt.update({ where: { id }, data: { status: "disqualified", submittedAt: new Date(), dqReason: autoDqReason(a.exam.maxStrikes, counted) } });
       status = "disqualified";
       gradeAndSave(id).catch(() => {}); // still grade what exists so the teacher can review
     }

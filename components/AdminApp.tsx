@@ -10,34 +10,110 @@ async function api(url: string, opt?: { method?: string; json?: object; form?: F
   return r.json().catch(() => ({ ok: false, error: "Server error" }));
 }
 
-export default function AdminApp({ authed }: { authed: boolean }) {
-  const [ok, setOk] = useState(authed);
+type Me = { id: string; email: string; name: string; role: "super" | "teacher"; mustChange: boolean };
+
+export default function AdminApp({ admin }: { admin: Me | null }) {
+  const [me, setMe] = useState<Me | null>(admin);
+  const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState<"exams" | "students" | "settings">("exams");
+  const [tab, setTab] = useState<"exams" | "students" | "teachers" | "settings" | "audit" | "account">("exams");
 
-  if (!ok) return (
+  if (!me) return (
     <div className="wrap" style={{ maxWidth: 420 }}>
-      <form className="card" onSubmit={async (e) => { e.preventDefault(); const r = await api("/api/admin/login", { json: { password: pw } }); r.ok ? setOk(true) : setErr(r.error); }}>
+      <form className="card" onSubmit={async (e) => { e.preventDefault(); setErr(""); const r = await api("/api/admin/login", { json: { email, password: pw } }); r.ok ? setMe(r.admin) : setErr(r.error); }}>
         <h1>Admin login</h1>
-        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus />
+        <label htmlFor="ae">Email</label>
+        <input id="ae" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus autoComplete="username" required />
+        <label htmlFor="ap">Password</label>
+        <input id="ap" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" required />
         {err && <div className="err">{err}</div>}
         <div style={{ marginTop: 12 }}><button>Log in</button></div>
       </form>
     </div>
   );
+  if (me.mustChange) return (
+    <div className="wrap" style={{ maxWidth: 480 }}>
+      <div className="card"><h1>Set a new password</h1><p className="muted">You are using a temporary password. Choose your own before continuing.</p>
+        <ChangePassword onDone={() => setMe({ ...me, mustChange: false })} /></div>
+    </div>
+  );
+  const isSuper = me.role === "super";
+  const tabs = ["exams", "students", ...(isSuper ? ["teachers", "settings", "audit"] : []), "account"] as const;
   return (
     <div className="wrap">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h1>QuizTaker admin</h1>
-        <button className="sec small" onClick={async () => { await api("/api/admin/logout", { json: {} }); setOk(false); }}>Log out</button>
+        <div className="row"><span className="muted">{me.name} · {isSuper ? "super admin" : "teacher"}</span>
+          <button className="sec small" onClick={async () => { await api("/api/admin/logout", { json: {} }); setMe(null); setPw(""); }}>Log out</button></div>
       </div>
       <div className="tabs">
-        {(["exams", "students", "settings"] as const).map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
+        {tabs.map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t as typeof tab)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
       </div>
-      {tab === "settings" && <Settings />}
-      {tab === "students" && <Students />}
-      {tab === "exams" && <Exams />}
+      {tab === "settings" && isSuper && <Settings />}
+      {tab === "students" && <Students isSuper={isSuper} />}
+      {tab === "exams" && <Exams isSuper={isSuper} />}
+      {tab === "teachers" && isSuper && <Teachers meId={me.id} />}
+      {tab === "audit" && isSuper && <Audit />}
+      {tab === "account" && <div className="card"><h2>Change password</h2><ChangePassword /></div>}
+    </div>
+  );
+}
+
+function ChangePassword({ onDone }: { onDone?: () => void }) {
+  const [cur, setCur] = useState(""); const [next, setNext] = useState(""); const [msg, setMsg] = useState(""); const [good, setGood] = useState(false);
+  return (
+    <form onSubmit={async (e) => { e.preventDefault(); const r = await api("/api/admin/password", { json: { current: cur, next } }); setGood(!!r.ok); setMsg(r.ok ? "Password changed. Other sessions were signed out." : r.error); if (r.ok) { setCur(""); setNext(""); onDone?.(); } }}>
+      <label>Current password</label><input type="password" value={cur} onChange={(e) => setCur(e.target.value)} autoComplete="current-password" required />
+      <label>New password (10+ characters, letters and numbers)</label><input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />
+      {msg && <div className={good ? "okmsg" : "err"}>{msg}</div>}
+      <div style={{ marginTop: 12 }}><button>Change password</button></div>
+    </form>
+  );
+}
+
+function Teachers({ meId }: { meId: string }) {
+  const [list, setList] = useState<any[]>([]); const [msg, setMsg] = useState(""); const [temp, setTemp] = useState("");
+  const load = useCallback(async () => { const r = await api("/api/admin/admins"); if (r.ok) setList(r.admins); }, []);
+  useEffect(() => { load(); }, [load]);
+  async function add(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const f = new FormData(e.currentTarget); setTemp("");
+    const r = await api("/api/admin/admins", { json: { email: f.get("email"), name: f.get("name"), role: f.get("role") } });
+    if (r.ok) { setTemp(`Account created. Temporary password (shown once): ${r.tempPassword}`); setMsg(""); (e.target as HTMLFormElement).reset(); load(); } else setMsg(r.error);
+  }
+  async function patch(id: string, body: object) { setTemp(""); const r = await api(`/api/admin/admins/${id}`, { method: "PATCH", json: body }); if (r.ok && r.tempPassword) setTemp(`New temporary password (shown once): ${r.tempPassword}`); setMsg(r.ok ? "" : r.error); load(); }
+  return (
+    <>
+      <div className="card"><h2>Teachers and admins</h2>
+        <p className="muted">Teachers create and run their own exams and see only those. Super admins also manage accounts, global settings and see everything. A new account gets a temporary password and must choose their own at first login.</p>
+        <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Exams</th><th>Last login</th><th>Status</th><th /></tr></thead><tbody>
+          {list.map((a) => <tr key={a.id}><td>{a.name}</td><td>{a.email}</td><td>{a.role}</td><td>{a._count.exams}</td><td>{a.lastLoginAt ? new Date(a.lastLoginAt).toLocaleString() : "never"}</td>
+            <td><span className={"pill " + (a.active ? "good" : "bad")}>{a.active ? "active" : "disabled"}</span></td>
+            <td>{a.id !== meId && <>
+              <button className="sec small" onClick={() => patch(a.id, { active: !a.active })}>{a.active ? "Disable" : "Enable"}</button>{" "}
+              <button className="sec small" onClick={() => confirm(`Reset password for ${a.email}?`) && patch(a.id, { resetPassword: true })}>Reset password</button>{" "}
+              <button className="sec small" onClick={() => patch(a.id, { role: a.role === "super" ? "teacher" : "super" })}>Make {a.role === "super" ? "teacher" : "super admin"}</button></>}</td></tr>)}
+        </tbody></table>
+        {temp && <div className="card" style={{ background: "#fff3bf", marginTop: 12 }}><b>{temp}</b><div className="muted">Copy it now and send it to them privately.</div></div>}
+        {msg && <div className="err">{msg}</div>}
+      </div>
+      <form className="card" onSubmit={add}><h2>Add a teacher</h2>
+        <div className="row"><input className="grow" name="name" placeholder="Full name" required /><input className="grow" name="email" type="email" placeholder="Email" required />
+          <select name="role" style={{ width: 160 }}><option value="teacher">Teacher</option><option value="super">Super admin</option></select><button>Create account</button></div>
+      </form>
+    </>
+  );
+}
+
+function Audit() {
+  const [logs, setLogs] = useState<any[]>([]); const [page, setPage] = useState(1); const [total, setTotal] = useState(0);
+  useEffect(() => { api(`/api/admin/audit?page=${page}`).then((r) => { if (r.ok) { setLogs(r.logs); setTotal(r.total); } }); }, [page]);
+  return (
+    <div className="card"><h2>Audit log ({total})</h2>
+      <table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody>
+        {logs.map((l) => <tr key={l.id}><td>{new Date(l.createdAt).toLocaleString()}</td><td>{l.adminEmail}</td><td>{l.action}</td><td>{l.target}</td><td className="muted">{l.detail}</td></tr>)}
+      </tbody></table>
+      <div className="row" style={{ marginTop: 10 }}><button className="sec small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="muted">Page {page}</span><button className="sec small" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</button></div>
     </div>
   );
 }
@@ -46,13 +122,15 @@ function Settings() {
   const [s, setS] = useState<any>(null);
   const [smtp, setSmtp] = useState(false);
   const [logs, setLogs] = useState<any[]>([]);
+  const [warn, setWarn] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
-  const load = useCallback(async () => { const r = await api("/api/admin/settings"); if (r.ok) { setS(r.settings); setSmtp(r.smtpConfigured); setLogs(r.logs); } }, []);
+  const load = useCallback(async () => { const r = await api("/api/admin/settings"); if (r.ok) { setS(r.settings); setSmtp(r.smtpConfigured); setLogs(r.logs); setWarn(r.warnings ?? []); } }, []);
   useEffect(() => { load(); }, [load]);
   if (!s) return null;
   const save = async (patch: object) => { const r = await api("/api/admin/settings", { method: "PUT", json: patch }); setMsg(r.ok ? "Saved" : r.error); load(); };
   return (
     <>
+      {warn.length > 0 && <div className="card" style={{ background: "#fff3bf" }}><h2>Server configuration</h2><ul style={{ margin: 0 }}>{warn.map((w, i) => <li key={i} style={{ color: w.level === "error" ? "#c92a2a" : undefined }}>{w.text}</li>)}</ul></div>}
       <div className="card">
         <h2>Email</h2>
         <label className="opt"><input type="checkbox" checked={s.emailEnabled} onChange={(e) => save({ emailEnabled: e.target.checked })} />
@@ -73,11 +151,12 @@ function Settings() {
   );
 }
 
-function Students() {
+function Students({ isSuper }: { isSuper: boolean }) {
   const [list, setList] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
-  const load = useCallback(async () => { const r = await api("/api/admin/students"); if (r.ok) setList(r.students); }, []);
-  useEffect(() => { load(); }, [load]);
+  const [q, setQ] = useState(""); const [page, setPage] = useState(1); const [total, setTotal] = useState(0);
+  const load = useCallback(async () => { const r = await api(`/api/admin/students?q=${encodeURIComponent(q)}&page=${page}`); if (r.ok) { setList(r.students); setTotal(r.total); } }, [q, page]);
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   async function upload() {
@@ -105,7 +184,7 @@ function Students() {
   }
   return (
     <div className="card">
-      <h2>Students ({list.length})</h2>
+      <h2>Students ({total})</h2>
       <p className="muted">Upload the teacher-portal student list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd or @s.diu.edu.bd). Students without an email register it themselves at first login. Re-uploading updates names/emails; a new or changed email automatically gets the link of every published exam (if email is enabled).</p>
       <div className="row">
         <input id="rosterFile" className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
@@ -118,15 +197,17 @@ function Students() {
         <button>Add student</button>
       </form>
       {msg && <div className="muted" style={{ margin: "8px 0" }}>{msg}</div>}
+      <input placeholder="Search by ID, name or email" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} style={{ margin: "8px 0" }} />
       <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th /></tr></thead><tbody>
         {list.map((s) => <tr key={s.id}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}</td>
-          <td><button className="sec small" onClick={() => setEmail(s)}>Edit email</button> <button className="danger small" onClick={async () => { if (confirm("Delete student and their attempts?")) { await api(`/api/admin/students/${s.id}`, { method: "DELETE" }); load(); } }}>Delete</button></td></tr>)}
+          <td><button className="sec small" onClick={() => setEmail(s)}>Edit email</button> {isSuper && <button className="danger small" onClick={async () => { if (confirm("Delete student and their attempts from ALL exams?")) { await api(`/api/admin/students/${s.id}`, { method: "DELETE" }); load(); } }}>Delete</button>}</td></tr>)}
       </tbody></table>
+      <div className="row" style={{ marginTop: 10 }}><button className="sec small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="muted">Page {page} of {Math.max(1, Math.ceil(total / 50))}</span><button className="sec small" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</button></div>
     </div>
   );
 }
 
-function Exams() {
+function Exams({ isSuper }: { isSuper: boolean }) {
   const [list, setList] = useState<any[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
@@ -146,8 +227,8 @@ function Exams() {
   return (
     <>
       <div className="card"><h2>Exams</h2>
-        <table><thead><tr><th>Title</th><th>Status</th><th>Time</th><th>Marks</th><th>Attempts</th><th /></tr></thead><tbody>
-          {list.map((x) => <tr key={x.id}><td>{x.title}</td><td><span className={"pill " + (x.status === "published" ? "good" : "")}>{x.status}</span></td><td>{x.durationMin}m</td><td>{x.totalMarks}</td><td>{x._count.attempts}</td><td><button className="small" onClick={() => setSel(x.id)}>Manage</button></td></tr>)}
+        <table><thead><tr><th>Title</th>{isSuper && <th>Owner</th>}<th>Status</th><th>Time</th><th>Marks</th><th>Enrolled</th><th>Attempts</th><th /></tr></thead><tbody>
+          {list.map((x) => <tr key={x.id}><td>{x.title}</td>{isSuper && <td className="muted">{x.owner?.name ?? "—"}</td>}<td><span className={"pill " + (x.status === "published" ? "good" : "")}>{x.status}</span></td><td>{x.durationMin}m</td><td>{x.totalMarks}</td><td>{x._count.enrollments}</td><td>{x._count.attempts}</td><td><button className="small" onClick={() => setSel(x.id)}>Manage</button></td></tr>)}
         </tbody></table>
       </div>
       <form className="card" onSubmit={create}>
@@ -201,11 +282,12 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
         <div className="row">
           {e.status !== "published" && <button disabled={busy} onClick={() => run("Publish", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { status: "published" } }))}>Publish (and email links)</button>}
           {e.status === "published" && <button className="sec" disabled={busy} onClick={() => run("Close", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { status: "closed" } }))}>Close exam</button>}
-          <button className="sec" disabled={busy} onClick={() => run("Generate papers", () => api(`/api/admin/exams/${id}/generate`, { method: "POST", json: {} }))}>Generate unique papers for all students</button>
+          <button className="sec" disabled={busy} onClick={() => run("Generate papers", () => api(`/api/admin/exams/${id}/generate`, { method: "POST", json: {} }))}>Generate unique papers for enrolled students</button>
           <button className="danger" disabled={busy} onClick={() => confirm("Delete exam and all attempts?") && api(`/api/admin/exams/${id}`, { method: "DELETE" }).then(back)}>Delete</button>
         </div>
         {msg && <div className="muted" style={{ marginTop: 10 }}>{msg}</div>}
       </div>
+      <Enrollment id={id} count={d.enrolled} reload={load} />
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between" }}><h2>Email invites</h2>
           <button disabled={busy} onClick={() => run("Send pending invites", () => api(`/api/admin/exams/${id}/invites`, { json: {} }))}>Send all unsent / failed</button></div>
@@ -217,7 +299,8 @@ function ExamDetail({ id, back }: { id: string; back: () => void }) {
         </tbody></table>
       </div>
       <div className="card"><div className="row" style={{ justifyContent: "space-between" }}><h2>Results</h2>
-        <a className="btn" href={`/api/admin/exams/${id}/report`}>Download PDF (ID, name, email, marks)</a>
+        <a className="btn" href={`/admin/report/${id}`} target="_blank" rel="noreferrer">Full report (papers, photos, reasons)</a>
+        <a className="btn" href={`/api/admin/exams/${id}/report`}>Quick PDF (marks only)</a>
         <button disabled={busy} onClick={() => run("Grade all ungraded", () => api(`/api/admin/exams/${id}/grade`, { json: {} }))}>Grade all ungraded</button></div>
         <table><thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Score</th><th>Violations</th><th /></tr></thead><tbody>
           {results.map((a) => <tr key={a.id}><td>{a.studentId}</td><td>{a.name}</td>
@@ -244,10 +327,16 @@ function AttemptView({ id, back, total }: { id: string; back: () => void; total:
         <div className="row"><button className="sec small" onClick={back}>← Back</button><h2 className="grow" style={{ margin: 0 }}>{a.name} ({a.studentId})</h2><span className="pill">{a.status}</span></div>
         <p>Score: <b>{a.score ?? "—"}</b> / {total} · Violations: {a.strikes}</p>
         {a.feedback && <p className="muted">{a.feedback}</p>}
+        {a.status === "disqualified" && (
+          <div className="card" style={{ background: "#ffe3e3", borderColor: "#f5b5b5" }}>
+            <b>Disqualified.</b> {a.dqReason ?? "No reason recorded."}
+            {a.violations.length > 0 && <ul style={{ margin: "6px 0 0" }}>{a.violations.map((v: any, i: number) => <li key={i}>{new Date(v.time).toLocaleTimeString()} — {v.text}</li>)}</ul>}
+          </div>
+        )}
         <div className="row">
           <button className="sec small" onClick={() => act("regrade")}>Re-grade with AI</button>
           <button className="sec small" onClick={() => { const s = prompt("New total score:"); if (s !== null) act("override", { score: Number(s) }); }}>Override score</button>
-          {a.status !== "disqualified" ? <button className="danger small" onClick={() => act("disqualify")}>Disqualify</button> : <button className="sec small" onClick={() => act("reinstate")}>Reinstate</button>}
+          {a.status !== "disqualified" ? <button className="danger small" onClick={() => { const reason = prompt("Reason for disqualifying (shown in the report):"); if (reason !== null) act("disqualify", { reason }); }}>Disqualify</button> : <button className="sec small" onClick={() => act("reinstate")}>Reinstate</button>}
           <button className="sec small" onClick={() => confirm("Wipe answers and allow a retake of the same paper?") && act("reset")}>Allow retake</button>
         </div>
         {msg && <div className="muted">{msg}</div>}
@@ -279,5 +368,37 @@ function AttemptView({ id, back, total }: { id: string; back: () => void; total:
         </tbody></table>
       </div>
     </>
+  );
+}
+
+function Enrollment({ id, count, reload }: { id: string; count: number; reload: () => void }) {
+  const [msg, setMsg] = useState(""); const [list, setList] = useState<any[] | null>(null); const [file, setFile] = useState<File | null>(null); const [busy, setBusy] = useState(false);
+  async function post(body: object | FormData) {
+    setBusy(true); setMsg("Working…");
+    const r = await api(`/api/admin/exams/${id}/enroll`, body instanceof FormData ? { form: body } : { json: body });
+    setBusy(false);
+    setMsg(r.ok ? `Done: ${r.enrolledNow} newly enrolled.${r.created !== undefined ? ` (${r.created} new students created, ${r.updated} updated)` : ""}${r.unknown?.length ? ` Unknown IDs ignored: ${r.unknown.join(", ")}` : ""}` : r.error);
+    if (r.ok) { setList(null); reload(); }
+  }
+  async function show() { const r = await api(`/api/admin/exams/${id}/enroll`); if (r.ok) setList(r.students); }
+  return (
+    <div className="card"><h2>Students in this exam ({count})</h2>
+      <p className="muted">Only enrolled students can see and take this exam. {count === 0 && <b style={{ color: "#c92a2a" }}>Nobody is enrolled yet.</b>}</p>
+      <div className="row">
+        <input className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <button disabled={!file || busy} onClick={() => { const fd = new FormData(); fd.append("file", file!); post(fd); }}>Upload class list &amp; enroll</button>
+        <button className="sec" disabled={busy} onClick={() => confirm("Enroll every student in the system?") && post({ mode: "all" })}>Enroll all students</button>
+      </div>
+      <div className="row" style={{ marginTop: 10 }}>
+        <textarea id={`ids-${id}`} className="grow" style={{ minHeight: 60 }} placeholder="…or paste student IDs (space, comma or new line separated)" />
+        <button className="sec" disabled={busy} onClick={() => post({ mode: "ids", text: (document.getElementById(`ids-${id}`) as HTMLTextAreaElement).value })}>Enroll these IDs</button>
+      </div>
+      {msg && <div className="muted" style={{ marginTop: 8 }}>{msg}</div>}
+      <div style={{ marginTop: 8 }}><button className="sec small" onClick={show}>{list ? "Refresh list" : "Show enrolled students"}</button></div>
+      {list && <table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th /></tr></thead><tbody>
+        {list.map((s) => <tr key={s.studentId}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? "—"}</td>
+          <td><button className="sec small" onClick={async () => { await api(`/api/admin/exams/${id}/enroll`, { method: "DELETE", json: { studentId: s.studentId } }); show(); reload(); }}>Remove</button></td></tr>)}
+      </tbody></table>}
+    </div>
   );
 }

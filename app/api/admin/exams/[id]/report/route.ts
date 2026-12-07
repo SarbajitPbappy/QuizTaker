@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { requireAdmin, fail } from "@/lib/api";
+import { guard, fail } from "@/lib/api";
+import { examFor } from "@/lib/access";
 import { db } from "@/lib/db";
 import { deadlineOf, sweepExpired } from "@/lib/attempts";
 
@@ -7,15 +8,16 @@ const clean = (s: string) => s.replace(/[^\x20-\x7E]/g, "?"); // standard PDF fo
 
 /** PDF of every student who attempted the exam: ID, name, email, marks. */
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
-  const d = await requireAdmin(); if (d) return d;
+  const g = await guard();
+  if (g.err) return g.err;
   const { id } = await params;
-  const exam = await db.exam.findUnique({ where: { id } });
+  const exam = await examFor(g.admin, id);
   if (!exam) return fail("Exam not found", 404);
   await sweepExpired(id);
   const attempts = await db.attempt.findMany({
     where: { examId: id, startedAt: { not: null } }, include: { student: true }, orderBy: { student: { studentId: "asc" } },
   });
-  const totalStudents = await db.student.count();
+  const totalStudents = await db.examStudent.count({ where: { examId: id } });
 
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);

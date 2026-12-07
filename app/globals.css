@@ -20,4 +20,22 @@ table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{text-align:left
 .noselect,.noselect *{-webkit-user-select:none;user-select:none}.noselect textarea{-webkit-user-select:text;user-select:text}
 .overlay{position:fixed;inset:0;background:#1b2133;color:#fff;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
 .watermark{position:fixed;inset:0;pointer-events:none;z-index:40;opacity:.09}
-@media print{body{display:none!important}}
+@media print{body.exam-mode{display:none!important}}
+/* printable report */
+.report{max-width:900px;margin:0 auto;padding:16px}
+.report table{font-size:.82rem}.report h2{margin:0 0 4px}.report h3{margin:14px 0 6px}
+.report .dq{background:#ffe3e3;border:1px solid #f5b5b5;border-radius:8px;padding:8px 12px;margin:8px 0}
+.report .warnbox{background:#fff3bf;border:1px solid #e6d37a;border-radius:8px;padding:8px 12px;margin:8px 0}
+.report ol{margin:4px 0 0;padding-left:20px}
+.report .pgrid{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.report figure{margin:0}.report figure img{border:1px solid #c9d0e0;border-radius:4px;object-fit:cover}
+.report figcaption{font-size:.7rem;color:#6b7391}
+.report .qa{border-top:1px solid #edf0f7;padding:6px 0;font-size:.9rem}
+.report .ans{background:#f4f6fb;padding:6px 8px;border-radius:6px;margin:4px 0}
+@media print{
+  @page{margin:14mm}
+  body{background:#fff!important}
+  .noprint{display:none!important}
+  .report .student{break-before:page}
+  .report .qa,.report figure,.report .dq{break-inside:avoid}
+}
