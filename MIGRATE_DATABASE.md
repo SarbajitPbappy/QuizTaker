@@ -48,6 +48,15 @@ It refuses to run unless the new database is empty. It must end with **`VERIFIED
 and every table must say `identical`. If anything says `MISMATCH`, stop: nothing has been switched yet and nothing was lost.
 You can re-check at any time with `bash scripts/db-verify.sh` (same two variables).
 
+## 4b. Supabase only: close the public API (required)
+
+Supabase publishes every table in the `public` schema through a web API that anyone with the project's public key
+can call. Without this step your student names, emails, answer keys and webcam photos would be readable by them.
+In Supabase → **SQL Editor** → New query, paste the whole of `scripts/supabase-lockdown.sql`, run it, and check that
+every table in the result shows `true`. The app is not affected (it connects directly, not through that API).
+Run it again after any future migration that adds tables. The Supabase API keys (`sb_publishable_...`, `sb_secret_...`)
+are **not used by this app**: never put them in Vercel or in git, and revoke any that were shared.
+
 ## 5. Switch
 
 In Vercel set:
