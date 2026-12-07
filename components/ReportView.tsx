@@ -33,7 +33,7 @@ export default function ReportView({ id }: { id: string }) {
           <select value={photos} onChange={(e) => setPhotos(e.target.value)} style={{ width: 90, display: "inline-block" }}>
             {["0", "6", "12", "24", "all"].map((o) => <option key={o} value={o}>{o}</option>)}
           </select></label>
-        <button disabled={!ready} onClick={() => window.print()}>{ready ? "Print / Save as PDF" : `Loading photos ${loaded}/${totalImgs}…`}</button>
+        <button disabled={!ready} onClick={() => { fetch(`/api/admin/exams/${id}/storage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "exported" }) }).catch(() => {}); window.print(); }}>{ready ? "Print / Save as PDF" : `Loading photos ${loaded}/${totalImgs}…`}</button>
       </div>
 
       <section className="cover">

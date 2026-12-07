@@ -39,6 +39,7 @@ model Exam {
   maxStrikes    Int       @default(3)
   autoDisqualify Boolean  @default(false)
   requireCamera Boolean   @default(false)
+  reportExportedAt DateTime?
   allowGallery  Boolean   @default(false)   // let students pick photos from their gallery for handwritten answers (less secure)
   status        String    @default("draft") // draft | published | closed
   accessToken   String    @unique

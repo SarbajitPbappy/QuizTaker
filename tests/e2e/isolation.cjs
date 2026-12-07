@@ -259,6 +259,28 @@ const newExam = (c, title, section = `Base-${run}`) => {
   ok("a super admin can delete any attempt", (await sa.req(`/api/admin/attempts/del-att-1-${run}`, { method: "DELETE" })).ok);
   ok("the student is untouched", Number(sql(`select count(*) from "Student" where id='${sid3}'`)) === 1);
 
+  // --- export, then free space
+  sql(`insert into "Attempt"(id,"examId","studentId","questionsJson","answersJson",status,"snapshotCount","imageCount") values ('stor-att-${run}','${e3}','${sid3}','[]','{}','graded',1,1)`);
+  sql(`insert into "Snapshot"(id,"attemptId",data) values ('stor-snap-${run}','stor-att-${run}',decode('ffd8ff00','hex'))`);
+  sql(`insert into "AnswerImage"(id,"attemptId","questionId","sizeBytes",data) values ('stor-img-${run}','stor-att-${run}','q1',4,decode('ffd8ff00','hex'))`);
+  const stp = `/api/admin/exams/${e3}/storage`;
+  ok("another teacher cannot see this exam's storage (404)", (await t1.req(stp)).status === 404);
+  const st0 = await t2.req(stp);
+  ok("storage card counts webcam and handwritten photos", st0.ok && st0.webcamPhotos >= 1 && st0.answerPhotos === 1 && !st0.reportExportedAt);
+  ok("cannot free space before the PDF report was exported", !(await t2.req(stp, { json: { action: "free", confirm: "x" } })).ok);
+  ok("another teacher cannot mark the report as exported (404)", (await t1.req(stp, { json: { action: "exported" } })).status === 404);
+  ok("exporting the report is recorded", (await t2.req(stp, { json: { action: "exported" } })).ok && (await t2.req(stp)).reportExportedAt);
+  const fr0 = await t2.req(stp, { json: { action: "free", confirm: "x" } });
+  ok("cannot free space while the exam is not closed", !fr0.ok && /Close the exam/.test(fr0.error));
+  await t2.req(`/api/admin/exams/${e3}`, { method: "PATCH", json: { status: "closed" } });
+  ok("freeing space needs the exam title typed", !(await t2.req(stp, { json: { action: "free", confirm: "wrong" } })).ok && Number(sql(`select count(*) from "Snapshot" where "attemptId"='stor-att-${run}'`)) === 1);
+  const fr = await t2.req(stp, { json: { action: "free", confirm: sql(`select title from "Exam" where id='${e3}'`) } });
+  ok("free space deletes webcam + handwritten photos but keeps the attempt and its result", fr.ok && fr.answers === 1 && Number(sql(`select count(*) from "AnswerImage" where "attemptId"='stor-att-${run}'`)) === 0 && Number(sql(`select count(*) from "Snapshot" where "attemptId"='stor-att-${run}'`)) === 0 && sql(`select status from "Attempt" where id='stor-att-${run}'`) === "graded");
+  ok("the freed space is audited", (await sa.req("/api/admin/audit")).logs.some((l) => l.action === "photos_freed"));
+  sql(`delete from "Attempt" where id='stor-att-${run}'`);
+  const sg = await sa.req("/api/admin/settings");
+  ok("super admin sees the database size", sg.ok && sg.dbBytes > 0);
+
   // --- exams
   const e4 = (await newExam(t1, "To Delete")).id;
   ok("a teacher cannot delete another teacher's exam", (await t2.req(`/api/admin/exams/${e4}`, { method: "DELETE", json: { confirm: "To Delete" } })).status === 404);

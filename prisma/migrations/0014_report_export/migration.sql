@@ -1,0 +1,1 @@
+ALTER TABLE "Exam" ADD COLUMN "reportExportedAt" TIMESTAMP(3);

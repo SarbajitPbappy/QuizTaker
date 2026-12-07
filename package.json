@@ -16,7 +16,8 @@
     "db:copy": "bash scripts/db-copy.sh",
     "db:verify": "bash scripts/db-verify.sh",
     "db:restore": "bash scripts/db-restore.sh",
-    "test:mail": "node tests/e2e/mail.cjs"
+    "test:mail": "node tests/e2e/mail.cjs",
+    "test:math": "node tests/e2e/math-photos.cjs"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

@@ -150,8 +150,9 @@ function Settings() {
   const [smtp, setSmtp] = useState(false);
   const [logs, setLogs] = useState<any[]>([]);
   const [warn, setWarn] = useState<any[]>([]);
+  const [dbBytes, setDb] = useState(0);
   const [msg, setMsg] = useState("");
-  const load = useCallback(async () => { const r = await api("/api/admin/settings"); if (r.ok) { setS(r.settings); setSmtp(r.smtpConfigured); setLogs(r.logs); setWarn(r.warnings ?? []); } }, []);
+  const load = useCallback(async () => { const r = await api("/api/admin/settings"); if (r.ok) { setS(r.settings); setSmtp(r.smtpConfigured); setLogs(r.logs); setWarn(r.warnings ?? []); setDb(r.dbBytes ?? 0); } }, []);
   useEffect(() => { load(); }, [load]);
   if (!s) return null;
   const save = async (patch: object) => { const r = await api("/api/admin/settings", { method: "PUT", json: patch }); setMsg(r.ok ? "Saved" : r.error); load(); };
@@ -163,6 +164,7 @@ function Settings() {
           <div className="muted">Links in student emails (exam links) and password-reset emails use the saved address. If it is wrong, those links will not work.</div>
           <div style={{ marginTop: 8 }}><button onClick={() => save({ appUrl: window.location.origin })}>Use {window.location.origin}</button></div></div>
       )}
+      <div className="card"><h2>Database size</h2><p><b>{mb(dbBytes)}</b> used. Free plans are about 500 MB. To keep the database healthy, teachers download each exam's PDF report and then use <b>Free space</b> on the exam page (or the server removes photos automatically a few days after the export). Teachers can also delete whole exams or students at any time.</p></div>
       <div className="card">
         <h2>Email</h2>
         <label className="opt"><input type="checkbox" checked={s.emailEnabled} onChange={(e) => save({ emailEnabled: e.target.checked })} />
@@ -478,9 +480,10 @@ function ExamDetail({ id, back, isSuper }: { id: string; back: () => void; isSup
             <td><button className="sec small" disabled={busy} onClick={() => run("Resend", () => api(`/api/admin/exams/${id}/invites`, { json: { studentId: i.studentId } }))}>Resend</button></td></tr>)}
         </tbody></table>
       </div>
+      <StorageCard id={id} title={e.title} onDeleted={back} />
       <div className="card"><div className="row" style={{ justifyContent: "space-between" }}><h2>Results</h2>
         <a className="btn" href={`/admin/report/${id}`} target="_blank" rel="noreferrer">Full report (papers, photos, reasons)</a>
-        <a className="btn" href={`/api/admin/exams/${id}/report`}>Quick PDF (marks only)</a>
+        <a className="btn" onClick={() => { api(`/api/admin/exams/${id}/storage`, { json: { action: "exported" } }); }} href={`/api/admin/exams/${id}/report`}>Quick PDF (marks only)</a>
         <button disabled={busy} onClick={() => run("Grade all ungraded", () => api(`/api/admin/exams/${id}/grade`, { json: {} }))}>Grade all ungraded</button></div>
         <table><thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Score</th><th>Violations</th><th /></tr></thead><tbody>
           {results.map((a) => <tr key={a.id}><td>{a.studentId}</td><td>{a.name}</td>
@@ -493,6 +496,34 @@ function ExamDetail({ id, back, isSuper }: { id: string; back: () => void; isSup
   );
 }
 
+const mb = (n: number) => (n / 1048576).toFixed(1) + " MB";
+/** Space used by this exam's photos, with the "download first, then free the space" flow. */
+function StorageCard({ id, title, onDeleted }: { id: string; title: string; onDeleted: () => void }) {
+  const [s, setS] = useState<any>(null);
+  const [msg, setMsg] = useState("");
+  const load = useCallback(async () => { const r = await api(`/api/admin/exams/${id}/storage`); if (r.ok) setS(r); }, [id]);
+  useEffect(() => { load(); }, [load]);
+  if (!s) return null;
+  const total = s.webcamBytes + s.answerBytes;
+  const can = !!s.reportExportedAt && s.status === "closed";
+  return (
+    <div className="card"><h2>Storage</h2>
+      <p>Webcam photos: <b>{s.webcamPhotos}</b> ({mb(s.webcamBytes)}) · Handwritten answer photos: <b>{s.answerPhotos}</b> ({mb(s.answerBytes)}) · Total <b>{mb(total)}</b></p>
+      <p className="muted">{s.reportExportedAt ? `You exported the PDF report on ${new Date(s.reportExportedAt).toLocaleString()}.` : "Download the full report (PDF) first. Freeing space unlocks after that."}{" "}
+        {s.status !== "closed" ? "Close the exam to enable freeing space. " : ""}
+        {s.autoPurgeDays > 0 && s.reportExportedAt ? `If you do nothing, these photos are removed automatically ${s.autoPurgeDays} days after the export (results, scores and violation logs always stay).` : ""}</p>
+      <div className="row">
+        <button className="danger" disabled={!can || total === 0} title={can ? "" : "Export the report and close the exam first"} onClick={async () => {
+          const typed = prompt(`Free ${mb(total)}: delete all webcam photos and handwritten-answer photos of "${title}"?\n\nResults, scores, answers and violation logs stay. Make sure you saved the PDF. Type the exam's title to confirm:`);
+          if (typed === null) return;
+          const r = await api(`/api/admin/exams/${id}/storage`, { json: { action: "free", confirm: typed } });
+          setMsg(r.ok ? `Deleted ${r.webcam} webcam and ${r.answers} answer photos.` : r.error); load();
+        }}>Free space (delete photos)</button>
+      </div>
+      {msg && <div className="muted">{msg}</div>}
+    </div>
+  );
+}
 function AttemptView({ id, back, total }: { id: string; back: () => void; total: number }) {
   const [a, setA] = useState<any>(null);
   const [msg, setMsg] = useState("");

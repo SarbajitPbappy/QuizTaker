@@ -10,7 +10,8 @@ export async function GET() {
   const g = await guard("super");
   if (g.err) return g.err;
   const logs = await db.mailLog.findMany({ orderBy: { createdAt: "desc" }, take: 20 });
-  return ok({ settings: await getSettings(), smtpConfigured: !!process.env.SMTP_HOST, logs, warnings: configWarnings() });
+  const size = await db.$queryRaw<{ b: bigint }[]>`select pg_database_size(current_database()) b`.catch(() => [{ b: BigInt(0) }]);
+  return ok({ dbBytes: Number(size[0].b), settings: await getSettings(), smtpConfigured: !!process.env.SMTP_HOST, logs, warnings: configWarnings() });
 }
 
 export async function PUT(req: Request) {

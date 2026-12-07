@@ -57,6 +57,12 @@ Per-student papers · answer keys never sent to the browser · server-side timer
 
 **Limits:** a browser cannot truly detect a screenshot or a phone photographing the screen. Detections are signals for review, not proof; the default is flag-then-review. For high-stakes exams add physical/webcam supervision.
 
+## Handwritten (maths) answers
+Add questions of type `math` by describing them in the exam pattern (e.g. "3 maths questions, 5 marks each, students photograph their written solution"). Students write on paper and photograph it with an **in-page camera** (never the phone's camera app, so the exam is never left): **One photo** (a retake replaces it) or **Several pages** (batch). Photos are stamped with the student ID and time, re-encoded (metadata removed), uploaded at once and can be deleted/retaken until submission. Gemini reads the photos and grades them against a stepwise rubric; teachers see the pages in the attempt view and the full report. By default only the live camera is allowed; tick "Allow gallery upload" on the exam to also accept gallery photos (marked "gallery" in reports). Test: `npm run test:math`.
+
+## Export, then free space
+On each exam page a **Storage** card shows how much space the webcam and handwritten photos use. Download the full report (PDF) first; then, once the exam is closed, **Free space** deletes the photos after you type the exam title. Scores, answers and violation logs always stay. If nobody does it, the daily cron removes the photos of closed exams `AUTO_PURGE_AFTER_EXPORT_DAYS` days after the export (default 7, `0` turns this off). Teachers can still delete a whole exam, a class/section, a student or one attempt at any time; super admins see the database size under Settings.
+
 ## Webcam privacy
 Photos are stored in the database (about 10 KB each) only for the teacher's review and are deleted with the exam. Tell students beforehand that their camera will be used, and delete the exam (or the student) once results are final. Camera access needs HTTPS, which Vercel provides.
 
