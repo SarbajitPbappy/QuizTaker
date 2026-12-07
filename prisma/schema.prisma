@@ -46,6 +46,7 @@ model Exam {
   invites       Invite[]
   enrollments   ExamStudent[]
   ownerId       String?
+  section       String?   // optional: which of the owner's sections this exam is for
   owner         Admin?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
 
   @@index([ownerId])
@@ -161,8 +162,26 @@ model Admin {
   mustChange   Boolean   @default(false)
   createdAt    DateTime  @default(now())
   lastLoginAt  DateTime?
+  acceptedAt   DateTime?                     // null = invited but has not chosen a password yet
+  invitedById  String?
   exams        Exam[]
   roster       RosterEntry[]
+  tokens       AdminToken[]
+}
+
+// One-time emailed codes for admin invitations and password resets (only a hash of the code is stored).
+model AdminToken {
+  id        String    @id @default(cuid())
+  adminId   String
+  purpose   String    // invite | reset
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  admin     Admin     @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId, purpose])
 }
 
 model AdminLog {
@@ -192,9 +211,11 @@ model RosterEntry {
   adminId   String
   studentId String
   addedAt   DateTime @default(now())
+  section   String?  // the teacher's own label for this class, e.g. "67 B"
   admin     Admin    @relation(fields: [adminId], references: [id], onDelete: Cascade)
   student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@id([adminId, studentId])
   @@index([studentId])
+  @@index([adminId, section])
 }

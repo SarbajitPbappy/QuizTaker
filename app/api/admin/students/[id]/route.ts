@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { onEmailChanged } from "@/lib/invites";
 import { isAllowedEmail, normEmail, EMAIL_RULE } from "@/lib/email";
 import { audit } from "@/lib/audit";
-import { studentScope, sharedWithOtherTeacher } from "@/lib/access";
+import { studentScope, sharedWithOtherTeacher, cleanSection } from "@/lib/access";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -15,9 +15,19 @@ export async function PATCH(req: Request, { params }: Ctx) {
   const g = await guard();
   if (g.err) return g.err;
   try {
+    const body0 = await req.clone().json().catch(() => ({}));
     const { id } = await params;
     const old = await visible(g.admin, id);
     if (!old) return fail("Not found", 404);
+    // A teacher's section label is theirs alone, so changing it is allowed even for a student shared with another teacher.
+    const sec = z.object({ section: z.string().max(80) }).safeParse(body0);
+    if (sec.success && g.admin.role === "teacher") {
+      const section = cleanSection(sec.data.section);
+      if (!section) return fail("Enter a section name");
+      await db.rosterEntry.updateMany({ where: { adminId: g.admin.id, studentId: id }, data: { section } });
+      await audit(g.admin, "student_section_changed", old.studentId, section);
+      return ok();
+    }
     if (g.admin.role !== "super" && (await sharedWithOtherTeacher(id, g.admin.id)))
       return fail("This student is also on another teacher's list. Only a super admin can edit a shared student.", 403);
     const b = z.object({ name: z.string().min(1).optional(), email: z.string().nullable().optional() }).parse(await req.json());

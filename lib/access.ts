@@ -21,9 +21,18 @@ export async function attemptFor(admin: AdminUser, attemptId: string) {
 export const studentScope = (admin: AdminUser) =>
   admin.role === "super" ? {} : { rosterEntries: { some: { adminId: admin.id } } };
 
-export async function linkToRoster(adminId: string, studentIds: string[]) {
-  if (studentIds.length) await db.rosterEntry.createMany({ data: studentIds.map((studentId) => ({ adminId, studentId })), skipDuplicates: true });
+/** Puts students on an admin's own list, optionally in a named section (re-linking moves them to the new section). */
+export async function linkToRoster(adminId: string, studentIds: string[], section?: string | null) {
+  if (!studentIds.length) return;
+  await db.rosterEntry.createMany({ data: studentIds.map((studentId) => ({ adminId, studentId, section: section ?? null })), skipDuplicates: true });
+  if (section) await db.rosterEntry.updateMany({ where: { adminId, studentId: { in: studentIds } }, data: { section } });
 }
+
+/** Section labels are free text typed by teachers: trim, collapse spaces, cap the length. Empty means "no section". */
+export const cleanSection = (s: unknown): string | null => {
+  const v = String(s ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
+  return v || null;
+};
 
 /** True when another TEACHER also has this student on their list (then only a super admin may edit the shared record). */
 export async function sharedWithOtherTeacher(studentDbId: string, adminId: string) {

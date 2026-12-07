@@ -39,12 +39,50 @@ const newExam = (c, title) => {
   const sa = new Client(), t1 = new Client(), t2 = new Client();
   ok("super admin logs in", (await sa.req("/api/admin/login", { json: SUPER })).ok);
   const mail = (n) => `t${n}-${run}@diu.edu.bd`;
+  // The invitation code is emailed; with no SMTP configured the server prints the email, which is where the test reads it.
+  const LOG = process.env.E2E_SERVER_LOG;
+  const codeFor = (email) => {
+    const text = require("node:fs").readFileSync(LOG, "utf8"); const i = text.lastIndexOf(`to=${email}`);
+    return i < 0 ? null : (text.slice(i).match(/code: ([A-Z2-9]{5}-[A-Z2-9]{5})/) || [])[1] ?? null;
+  };
+  if (!LOG) { console.error("Set E2E_SERVER_LOG to the file the server's output is written to"); process.exit(2); }
   for (const [c, n] of [[t1, 1], [t2, 2]]) {
-    const r = await sa.req("/api/admin/admins", { json: { email: mail(n), name: `Teacher ${n}` } });
-    const login = await c.req("/api/admin/login", { json: { email: mail(n), password: r.tempPassword } });
-    ok(`teacher ${n} gets a temporary password and must change it`, login.ok && login.admin.mustChange);
-    await c.req("/api/admin/password", { json: { current: r.tempPassword, next: `Teacher-${n}-Pass-2026` } });
+    const inv = await sa.req("/api/admin/admins", { json: { email: mail(n), name: `Teacher ${n}` } });
+    ok(`teacher ${n} is invited by email (no password is ever shown to the super admin)`, inv.ok && inv.emailed && inv.tempPassword === undefined);
+    const code = codeFor(mail(n));
+    ok(`teacher ${n}'s invitation email carries a one-time code`, !!code);
+    if (n === 1) {
+      ok("an invited teacher cannot log in before accepting", (await new Client().req("/api/admin/login", { json: { email: mail(1), password: "Anything-123456" } })).status === 401);
+      const wrong = new Client();
+      for (let i = 0; i < 5; i++) await wrong.req("/api/admin/accept", { json: { email: mail(1), code: "AAAAA-AAAAA", password: "Teacher-1-Pass-2026" } });
+      ok("a wrong code is refused", !(await wrong.req("/api/admin/accept", { json: { email: mail(1), code: "AAAAA-AAAAA", password: "Teacher-1-Pass-2026" } })).ok);
+      ok("after 5 wrong guesses even the RIGHT code is dead (a new one must be requested)", !(await wrong.req("/api/admin/accept", { json: { email: mail(1), code: code, password: "Teacher-1-Pass-2026" } })).ok);
+      const again = await sa.req(`/api/admin/admins/${sql(`select id from "Admin" where email='${mail(1)}'`)}`, { method: "PATCH", json: { sendCode: true } });
+      ok("super admin resends the invitation", again.ok && again.emailed);
+      const fresh = codeFor(mail(1)); ok("the resent email has a different code", !!fresh && fresh !== code);
+      const weak = await c.req("/api/admin/accept", { json: { email: mail(1), code: fresh, password: "short1" } }); ok("a weak password is refused", !weak.ok, weak.error);
+      const good = await c.req("/api/admin/accept", { json: { email: mail(1), code: fresh.toLowerCase().replace("-", " "), password: `Teacher-1-Pass-2026` } });
+      ok("the right code (typed in any case) lets them choose a password and log in", good.ok && good.admin.role === "teacher");
+      ok("the code works only once", !(await new Client().req("/api/admin/accept", { json: { email: mail(1), code: fresh, password: "Another-Pass-2026" } })).ok);
+    } else {
+      const acc = await c.req("/api/admin/accept", { json: { email: mail(n), code, password: `Teacher-${n}-Pass-2026` } });
+      ok(`teacher ${n} accepts the invitation and is logged in`, acc.ok);
+    }
   }
+  ok("expired codes are refused", await (async () => {
+    await sa.req("/api/admin/admins", { json: { email: `exp-${run}@diu.edu.bd`, name: "Expired" } });
+    const c2 = codeFor(`exp-${run}@diu.edu.bd`); sql(`update "AdminToken" set "expiresAt" = now() - interval '1 hour' where "adminId" = (select id from "Admin" where email='exp-${run}@diu.edu.bd')`);
+    return !(await new Client().req("/api/admin/accept", { json: { email: `exp-${run}@diu.edu.bd`, code: c2, password: "Expired-Pass-2026" } })).ok;
+  })());
+  // forgot password: same answer for unknown emails; the old password keeps working until the code is used
+  const f1 = await new Client().req("/api/admin/forgot", { json: { email: `nobody-${run}@diu.edu.bd` } }), f2 = await new Client().req("/api/admin/forgot", { json: { email: mail(2) } });
+  ok("forgot-password answers identically for unknown and known emails", f1.ok && f2.ok && f1.message === f2.message);
+  await new Promise((r) => setTimeout(r, 1500));
+  ok("requesting a reset does NOT lock the real owner out", (await new Client().req("/api/admin/login", { json: { email: mail(2), password: "Teacher-2-Pass-2026" } })).ok);
+  const rc = codeFor(mail(2)), t2b = new Client();
+  ok("the reset email carries a code", !!rc);
+  ok("the code resets the password and the OLD password stops working", (await t2b.req("/api/admin/accept", { json: { email: mail(2), code: rc, password: "Teacher-2-New-Pass-2027" } })).ok && (await new Client().req("/api/admin/login", { json: { email: mail(2), password: "Teacher-2-Pass-2026" } })).status === 401);
+  ok("...and the new password works", (await t2.req("/api/admin/login", { json: { email: mail(2), password: "Teacher-2-New-Pass-2027" } })).ok);
   // --- role limits
   ok("teacher cannot read settings", (await t1.req("/api/admin/settings")).status === 403);
   ok("teacher cannot list admins", (await t1.req("/api/admin/admins")).status === 403);

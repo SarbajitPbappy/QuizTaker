@@ -50,7 +50,7 @@ export function parseRoster(buf: Buffer): { rows: RosterRow[]; errors: string[] 
   return { rows, errors };
 }
 
-export async function importRoster(rows: RosterRow[], admin: { id: string; role: "super" | "teacher" }) {
+export async function importRoster(rows: RosterRow[], admin: { id: string; role: "super" | "teacher" }, section: string | null = null) {
   let created = 0, updated = 0, emailChanged = 0;
   const ids: string[] = []; // database ids of every student that ended up on this admin's list (used to enroll them)
   const errors: string[] = [];
@@ -75,6 +75,6 @@ export async function importRoster(rows: RosterRow[], admin: { id: string; role:
     updated++;
     if (newEmail && newEmail !== ex.email) { emailChanged++; await onEmailChanged(ex.id); }
   }
-  await linkToRoster(admin.id, ids);
+  await linkToRoster(admin.id, ids, section);
   return { created, updated, emailChanged, ids, errors };
 }

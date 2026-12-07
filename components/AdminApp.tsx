@@ -12,24 +12,31 @@ async function api(url: string, opt?: { method?: string; json?: object; form?: F
 
 type Me = { id: string; email: string; name: string; role: "super" | "teacher"; mustChange: boolean };
 
-export default function AdminApp({ admin }: { admin: Me | null }) {
+export default function AdminApp({ admin, prefill }: { admin: Me | null; prefill?: { email: string; code: string } | null }) {
   const [me, setMe] = useState<Me | null>(admin);
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
+  const [mode, setMode] = useState<"login" | "redeem" | "forgot">(prefill?.code ? "redeem" : "login");
   const [tab, setTab] = useState<"exams" | "students" | "teachers" | "settings" | "audit" | "account">("exams");
 
   if (!me) return (
-    <div className="wrap" style={{ maxWidth: 420 }}>
-      <form className="card" onSubmit={async (e) => { e.preventDefault(); setErr(""); const r = await api("/api/admin/login", { json: { email, password: pw } }); r.ok ? setMe(r.admin) : setErr(r.error); }}>
-        <h1>Admin login</h1>
-        <label htmlFor="ae">Email</label>
-        <input id="ae" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus autoComplete="username" required />
-        <label htmlFor="ap">Password</label>
-        <input id="ap" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" required />
-        {err && <div className="err">{err}</div>}
-        <div style={{ marginTop: 12 }}><button>Log in</button></div>
-      </form>
+    <div className="wrap" style={{ maxWidth: 440 }}>
+      {mode === "login" && (
+        <form className="card" onSubmit={async (e) => { e.preventDefault(); setErr(""); const r = await api("/api/admin/login", { json: { email, password: pw } }); r.ok ? setMe(r.admin) : setErr(r.error); }}>
+          <h1>Admin login</h1>
+          <label htmlFor="ae">Email</label>
+          <input id="ae" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus autoComplete="username" required />
+          <label htmlFor="ap">Password</label>
+          <input id="ap" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" required />
+          {err && <div className="err">{err}</div>}
+          <div className="row" style={{ marginTop: 12 }}><button>Log in</button>
+            <button type="button" className="sec small" onClick={() => { setErr(""); setMode("forgot"); }}>Forgot password?</button>
+            <button type="button" className="sec small" onClick={() => { setErr(""); setMode("redeem"); }}>I have an invitation code</button></div>
+        </form>
+      )}
+      {mode === "forgot" && <ForgotForm email={email} back={() => setMode("login")} haveCode={(em) => { setEmail(em); setMode("redeem"); }} />}
+      {mode === "redeem" && <RedeemForm prefill={prefill ?? { email, code: "" }} back={() => setMode("login")} done={(a) => setMe(a)} />}
     </div>
   );
   if (me.mustChange) return (
@@ -73,33 +80,41 @@ function ChangePassword({ onDone }: { onDone?: () => void }) {
 }
 
 function Teachers({ meId }: { meId: string }) {
-  const [list, setList] = useState<any[]>([]); const [msg, setMsg] = useState(""); const [temp, setTemp] = useState("");
+  const [list, setList] = useState<any[]>([]); const [msg, setMsg] = useState(""); const [good, setGood] = useState(""); const [busy, setBusy] = useState(false);
   const load = useCallback(async () => { const r = await api("/api/admin/admins"); if (r.ok) setList(r.admins); }, []);
   useEffect(() => { load(); }, [load]);
+  const report = (r: any, okText: string) => {
+    if (!r.ok) { setGood(""); setMsg(r.error); return; }
+    if (r.emailed === false) { setGood(""); setMsg(`The account was saved but the email could not be sent (${r.emailError ?? "unknown error"}). Check the mail settings, then use "Resend invitation".`); return; }
+    setMsg(""); setGood(okText + (r.devMode ? " (mail is not configured on this server: the code was only written to the server log)" : ""));
+  };
   async function add(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); const f = new FormData(e.currentTarget); setTemp("");
+    e.preventDefault(); const form = e.currentTarget; const f = new FormData(form); setBusy(true);
     const r = await api("/api/admin/admins", { json: { email: f.get("email"), name: f.get("name"), role: f.get("role") } });
-    if (r.ok) { setTemp(`Account created. Temporary password (shown once): ${r.tempPassword}`); setMsg(""); (e.target as HTMLFormElement).reset(); load(); } else setMsg(r.error);
+    setBusy(false); report(r, `Invitation emailed to ${f.get("email")}. They open the link, choose their own password, and are in. The code works once and expires in 48 hours.`);
+    if (r.ok) { form.reset(); load(); }
   }
-  async function patch(id: string, body: object) { setTemp(""); const r = await api(`/api/admin/admins/${id}`, { method: "PATCH", json: body }); if (r.ok && r.tempPassword) setTemp(`New temporary password (shown once): ${r.tempPassword}`); setMsg(r.ok ? "" : r.error); load(); }
+  async function patch(id: string, body: object, okText: string) { const r = await api(`/api/admin/admins/${id}`, { method: "PATCH", json: body }); report(r, okText); load(); }
   return (
     <>
       <div className="card"><h2>Teachers and admins</h2>
-        <p className="muted">Teachers create and run their own exams and see only those. Super admins also manage accounts, global settings and see everything. A new account gets a temporary password and must choose their own at first login.</p>
+        <p className="muted">A new account is created by <b>email invitation</b>: they receive a one-time code and choose their own password, so nobody else ever knows it. Teachers create and run their own exams and see only those. Super admins supervise everything (accounts, settings, every exam and result) but do not run exams themselves.</p>
         <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Exams</th><th>Last login</th><th>Status</th><th /></tr></thead><tbody>
           {list.map((a) => <tr key={a.id}><td>{a.name}</td><td>{a.email}</td><td>{a.role}</td><td>{a._count.exams}</td><td>{a.lastLoginAt ? new Date(a.lastLoginAt).toLocaleString() : "never"}</td>
-            <td><span className={"pill " + (a.active ? "good" : "bad")}>{a.active ? "active" : "disabled"}</span></td>
+            <td>{!a.active ? <span className="pill bad">disabled</span> : !a.acceptedAt ? <span className="pill warn">invited, not accepted</span> : <span className="pill good">active</span>}</td>
             <td>{a.id !== meId && <>
-              <button className="sec small" onClick={() => patch(a.id, { active: !a.active })}>{a.active ? "Disable" : "Enable"}</button>{" "}
-              <button className="sec small" onClick={() => confirm(`Reset password for ${a.email}?`) && patch(a.id, { resetPassword: true })}>Reset password</button>{" "}
-              <button className="sec small" onClick={() => patch(a.id, { role: a.role === "super" ? "teacher" : "super" })}>Make {a.role === "super" ? "teacher" : "super admin"}</button></>}</td></tr>)}
+              <button className="sec small" onClick={() => patch(a.id, { active: !a.active }, a.active ? "Account disabled." : "Account enabled.")}>{a.active ? "Disable" : "Enable"}</button>{" "}
+              {a.active && (a.acceptedAt
+                ? <button className="sec small" onClick={() => confirm(`Email a password-reset code to ${a.email}? Their current password stops working until they use it.`) && patch(a.id, { sendCode: true }, `Reset code emailed to ${a.email}.`)}>Send password reset</button>
+                : <button className="sec small" onClick={() => patch(a.id, { sendCode: true }, `New invitation emailed to ${a.email}.`)}>Resend invitation</button>)}{" "}
+              <button className="sec small" onClick={() => patch(a.id, { role: a.role === "super" ? "teacher" : "super" }, "Role changed.")}>Make {a.role === "super" ? "teacher" : "super admin"}</button></>}</td></tr>)}
         </tbody></table>
-        {temp && <div className="card" style={{ background: "#fff3bf", marginTop: 12 }}><b>{temp}</b><div className="muted">Copy it now and send it to them privately.</div></div>}
+        {good && <div className="okmsg" style={{ marginTop: 10 }}>{good}</div>}
         {msg && <div className="err">{msg}</div>}
       </div>
-      <form className="card" onSubmit={add}><h2>Add a teacher</h2>
-        <div className="row"><input className="grow" name="name" placeholder="Full name" required /><input className="grow" name="email" type="email" placeholder="Email" required />
-          <select name="role" style={{ width: 160 }}><option value="teacher">Teacher</option><option value="super">Super admin</option></select><button>Create account</button></div>
+      <form className="card" onSubmit={add}><h2>Invite a teacher</h2>
+        <div className="row"><input className="grow" name="name" placeholder="Full name" required /><input className="grow" name="email" type="email" placeholder="Their email" required />
+          <select name="role" style={{ width: 160 }}><option value="teacher">Teacher</option><option value="super">Super admin</option></select><button disabled={busy}>{busy ? "Sending…" : "Send invitation"}</button></div>
       </form>
     </>
   );
@@ -400,5 +415,36 @@ function Enrollment({ id, count, reload }: { id: string; count: number; reload: 
           <td><button className="sec small" onClick={async () => { await api(`/api/admin/exams/${id}/enroll`, { method: "DELETE", json: { studentId: s.studentId } }); show(); reload(); }}>Remove</button></td></tr>)}
       </tbody></table>}
     </div>
+  );
+}
+
+function ForgotForm({ email: e0, back, haveCode }: { email: string; back: () => void; haveCode: (email: string) => void }) {
+  const [email, setEmail] = useState(e0); const [msg, setMsg] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  return (
+    <form className="card" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setErr(""); const r = await api("/api/admin/forgot", { json: { email } }); setBusy(false); r.ok ? setMsg(r.message) : setErr(r.error); }}>
+      <h1>Forgot password</h1>
+      <p className="muted">Enter your admin email. If it belongs to an account, we email you a one-time code.</p>
+      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus required />
+      {err && <div className="err">{err}</div>}
+      {msg && <div className="okmsg">{msg}</div>}
+      <div className="row" style={{ marginTop: 12 }}><button disabled={busy}>Send code</button>
+        {msg && <button type="button" onClick={() => haveCode(email)}>Enter the code</button>}
+        <button type="button" className="sec small" onClick={back}>Back</button></div>
+    </form>
+  );
+}
+
+function RedeemForm({ prefill, back, done }: { prefill: { email: string; code: string }; back: () => void; done: (a: Me) => void }) {
+  const [email, setEmail] = useState(prefill.email); const [code, setCode] = useState(prefill.code); const [pw, setPw] = useState(""); const [err, setErr] = useState("");
+  return (
+    <form className="card" onSubmit={async (e) => { e.preventDefault(); setErr(""); const r = await api("/api/admin/accept", { json: { email, code, password: pw } }); if (r.ok) { window.history.replaceState(null, "", "/admin"); done(r.admin); } else setErr(r.error); }}>
+      <h1>Choose your password</h1>
+      <p className="muted">Enter the one-time code from your email (an invitation or a password reset), then choose a password.</p>
+      <label>Email</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" />
+      <label>Code from the email</label><input value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXXX-XXXXX" required autoComplete="one-time-code" style={{ letterSpacing: 2, textTransform: "uppercase" }} />
+      <label>New password (10+ characters, letters and numbers)</label><input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required autoComplete="new-password" />
+      {err && <div className="err">{err}</div>}
+      <div className="row" style={{ marginTop: 12 }}><button>Set password and log in</button><button type="button" className="sec small" onClick={back}>Back</button></div>
+    </form>
   );
 }

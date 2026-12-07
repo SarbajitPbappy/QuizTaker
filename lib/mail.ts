@@ -55,3 +55,21 @@ export async function sendInviteMail(to: string, name: string, examTitle: string
     "invite",
   );
 }
+
+export async function sendAdminInviteMail(to: string, name: string, invitedBy: string, code: string, link: string, ttlHours: number) {
+  return sendMail(
+    to,
+    "You are invited to QuizTaker",
+    `Hello ${name},\n\n${invitedBy} invited you to QuizTaker as a teacher.\n\nYour one-time invitation code: ${code}\n\nOpen this link, then choose your own password:\n${link}\n\nOr go to the site's admin page, choose "I have an invitation code", and enter your email and the code above.\n\nThe code works once and expires in ${ttlHours} hours. If you were not expecting this, ignore this email.\n`,
+    "admin_invite",
+  );
+}
+
+export async function sendAdminResetMail(to: string, name: string, code: string, link: string, ttlHours: number) {
+  return sendMail(
+    to,
+    "QuizTaker password reset",
+    `Hello ${name},\n\nA password reset was requested for your QuizTaker admin account.\n\nYour one-time code: ${code}\n\nOpen this link to choose a new password:\n${link}\n\nThe code works once and expires in ${ttlHours} hours. If you did not ask for this, you can ignore this email; your current password stays unchanged until the code is used.\n`,
+    "admin_reset",
+  );
+}

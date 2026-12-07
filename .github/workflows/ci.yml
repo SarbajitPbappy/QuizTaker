@@ -30,6 +30,6 @@ jobs:
       - run: npm run build   # also applies every migration to a fresh database
       - name: Access-control end-to-end test
         run: |
-          npx next start -p 3100 &
+          npx next start -p 3100 > server.log 2>&1 &
           curl --retry 30 --retry-connrefused --retry-delay 1 -s http://localhost:3100/api/health
-          npm run test:e2e
+          E2E_SERVER_LOG=server.log npm run test:e2e
