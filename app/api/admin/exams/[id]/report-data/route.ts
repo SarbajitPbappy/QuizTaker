@@ -23,7 +23,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
   const attempts = await db.attempt.findMany({
     where: { examId: id, startedAt: { not: null }, ...(only ? { student: { studentId: only } } : {}) },
-    include: { student: true, events: { orderBy: { createdAt: "asc" } }, snapshots: { orderBy: { createdAt: "asc" }, select: { id: true, createdAt: true } } },
+    include: { student: true, events: { where: { strike: true }, orderBy: { createdAt: "asc" } }, snapshots: { orderBy: { createdAt: "asc" }, select: { id: true, createdAt: true } } },
     orderBy: { student: { studentId: "asc" } },
   });
   const enrolled = await db.examStudent.count({ where: { examId: id } });

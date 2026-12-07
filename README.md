@@ -53,3 +53,9 @@ Photos are stored in the database (about 10 KB each) only for the teacher's revi
 - Settings tab (super admin) lists missing/weak server configuration. Admin actions are recorded in the Audit tab.
 - `npm test` runs unit tests; `npm run test:e2e` runs the access-control end-to-end test against a running server (set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATABASE_URL`); `npm run typecheck`; CI (`.github/workflows/ci.yml`) also builds against a fresh Postgres, applying every migration.
 - Backups: use your database provider's point-in-time recovery (Neon keeps history; check your plan's window).
+
+## Performance and data safety
+- Moving to a new database with zero data loss: see **MIGRATE_DATABASE.md** (`scripts/db-copy.sh` copies and proves the copy identical; `scripts/db-backup.sh` / `db-restore.sh` for backups).
+- The live-exam endpoints are tuned for few round trips: a heartbeat is 2 queries, opening a paper 1, a violation report 3. Submitting is instant; AI grading runs in the background and failed papers are retried automatically.
+- `npm run test:load` simulates a class taking an exam at the same time (use a TEST copy, never a live exam).
+- `MAINTENANCE=1` shows a maintenance page and blocks all writes (used during database moves).

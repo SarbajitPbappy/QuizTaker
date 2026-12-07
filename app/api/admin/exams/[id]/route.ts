@@ -2,7 +2,7 @@ import { z } from "zod";
 import { guard, ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { examFor } from "@/lib/access";
-import { syncInvites, sendPendingInvites } from "@/lib/invites";
+import { sendPendingInvites } from "@/lib/invites";
 import { audit } from "@/lib/audit";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -13,7 +13,6 @@ export async function GET(_: Request, { params }: Ctx) {
   const { id } = await params;
   const x = await examFor(g.admin, id);
   if (!x) return fail("Exam not found", 404);
-  await syncInvites(id);
   const [invites, enrolled] = await Promise.all([
     db.invite.findMany({ where: { examId: id }, include: { student: { select: { studentId: true, name: true } } } }),
     db.examStudent.count({ where: { examId: id } }),

@@ -163,20 +163,23 @@ export default function ExamClient({ attemptId }: { attemptId: string }) {
   const sync = useCallback(async () => {
     if (phaseRef.current !== "running") return;
     try {
-      const r = await fetch(`/api/attempt/${attemptId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers: ans.current }) });
+      // Answers are only sent when they changed since the last successful sync; otherwise this is just a tiny heartbeat.
+      const sent = ans.current;
+      const r = await fetch(`/api/attempt/${attemptId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(dirty.current ? { answers: sent } : {}) });
       if (r.status === 401) { setPhase("kicked"); return; }
       const d = await r.json();
       if (!d.ok) return;
       if (typeof d.strikes === "number") setStrikes(d.strikes);
       if (d.status === "disqualified") return handleDq();
       if (d.status === "submitted" || d.status === "graded") { exitFs(); setPhase("done"); return; }
-      setLeft(d.remainingSec); dirty.current = false;
+      setLeft(d.remainingSec);
+      if (ans.current === sent) dirty.current = false; // keep "dirty" if the student typed while this request was in flight
     } catch { /* offline: next tick retries */ }
   }, [attemptId, handleDq]);
 
   useEffect(() => {
     if (phase !== "running") return;
-    const t = setInterval(sync, 5000);
+    const t = setInterval(sync, 8000);
     const onBack = () => { if (!document.hidden) sync(); };
     document.addEventListener("visibilitychange", onBack); window.addEventListener("focus", sync);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", sync); };

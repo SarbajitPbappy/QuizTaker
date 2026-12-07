@@ -6,3 +6,7 @@ node_modules
 *.db-journal
 next-env.d.ts
 tsconfig.tsbuildinfo
+
+# database backups contain student data: never commit them
+backups/
+*.dump

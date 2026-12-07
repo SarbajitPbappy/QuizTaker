@@ -77,6 +77,13 @@ export async function startStudentSession(studentDbId: string) {
   });
 }
 
+/** Who the cookie says is logged in. NO database access: callers put the session check inside their own query. */
+export async function studentSession(): Promise<{ s: string; sid: string } | null> {
+  const t = (await cookies()).get(STUDENT_COOKIE)?.value;
+  const data = verify<{ s: string; sid: string }>(t);
+  return data?.s && data?.sid ? { s: data.s, sid: data.sid } : null;
+}
+
 export async function getStudent() {
   const t = (await cookies()).get(STUDENT_COOKIE)?.value;
   const data = verify<{ s: string; sid: string }>(t);

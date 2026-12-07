@@ -2,17 +2,22 @@ import { db } from "./db";
 import { getSettings } from "./settings";
 import { sendInviteMail } from "./mail";
 
-/** Make sure every ENROLLED student with an email has an Invite row for the exam; reset ones whose email changed. */
+/**
+ * Make sure every ENROLLED student with an email has an Invite row for the exam; reset ones whose email changed.
+ * Always 2-3 queries however many students there are (it used to need two queries per student).
+ */
 export async function syncInvites(examId: string) {
-  const students = await db.student.findMany({ where: { email: { not: null }, enrollments: { some: { examId } } } });
+  const [students, existing] = await Promise.all([
+    db.student.findMany({ where: { email: { not: null }, enrollments: { some: { examId } } }, select: { id: true, email: true } }),
+    db.invite.findMany({ where: { examId }, select: { id: true, studentId: true, email: true } }),
+  ]);
+  const byStudent = new Map(existing.map((i) => [i.studentId, i]));
+  const toCreate = students.filter((s) => s.email && !byStudent.has(s.id)).map((s) => ({ examId, studentId: s.id, email: s.email! }));
+  if (toCreate.length) await db.invite.createMany({ data: toCreate, skipDuplicates: true });
   for (const s of students) {
-    if (!s.email) continue;
-    const ex = await db.invite.findUnique({ where: { examId_studentId: { examId, studentId: s.id } } });
-    if (!ex) {
-      await db.invite.create({ data: { examId, studentId: s.id, email: s.email } });
-    } else if (ex.email !== s.email) {
-      await db.invite.update({ where: { id: ex.id }, data: { email: s.email, state: "pending", error: null, sentAt: null } });
-    }
+    const inv = byStudent.get(s.id);
+    if (inv && s.email && inv.email !== s.email) // email changed since the invite was made: send again
+      await db.invite.update({ where: { id: inv.id }, data: { email: s.email, state: "pending", error: null, sentAt: null } });
   }
 }
 
@@ -29,13 +34,15 @@ export async function sendPendingInvites(examId: string, onlyStudentId?: string)
   });
   const link = `${settings.appUrl}/exam/${exam.accessToken}`;
   let sent = 0, failed = 0;
-  for (const inv of invites) {
-    const r = await sendInviteMail(inv.email, inv.student.name, exam.title, link);
-    await db.invite.update({
-      where: { id: inv.id },
-      data: r.ok ? { state: "sent", sentAt: new Date(), error: null } : { state: "failed", error: r.error },
-    });
-    r.ok ? sent++ : failed++;
+  for (let i = 0; i < invites.length; i += 5) {
+    await Promise.all(invites.slice(i, i + 5).map(async (inv) => {
+      const r = await sendInviteMail(inv.email, inv.student.name, exam.title, link);
+      await db.invite.update({
+        where: { id: inv.id },
+        data: r.ok ? { state: "sent", sentAt: new Date(), error: null } : { state: "failed", error: r.error },
+      });
+      r.ok ? sent++ : failed++;
+    }));
   }
   return { sent, failed };
 }

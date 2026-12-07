@@ -35,26 +35,55 @@ export async function gradeAndSave(attemptId: string) {
   }
 }
 
-/** Close attempts whose time ran out without a submit (browser died, student left). Uses the last autosave. */
+/** Close attempts whose time ran out without a submit (browser died, student left). Uses the last autosave. One statement for the whole exam. */
 export async function sweepExpired(examId: string) {
-  const open = await db.attempt.findMany({ where: { examId, status: "in_progress" }, include: { exam: true } });
-  let closed = 0;
-  for (const a of open) {
-    if (a.startedAt && Date.now() > deadlineOf(a.startedAt, a.exam.durationMin) + 60_000) {
-      await db.attempt.update({ where: { id: a.id }, data: { status: "submitted", submittedAt: new Date(deadlineOf(a.startedAt, a.exam.durationMin)) } });
-      await db.event.create({ data: { attemptId: a.id, type: "auto_closed", detail: "time expired without submit; last autosave used" } });
-      closed++;
-    }
-  }
-  return closed;
+  const rows = await db.$queryRaw<{ attemptId: string }[]>`
+    WITH closed AS (
+      UPDATE "Attempt" a
+      SET "status" = 'submitted', "submittedAt" = a."startedAt" + (e."durationMin" * INTERVAL '1 minute')
+      FROM "Exam" e
+      WHERE e."id" = a."examId" AND a."examId" = ${examId} AND a."status" = 'in_progress' AND a."startedAt" IS NOT NULL
+        AND (NOW() AT TIME ZONE 'UTC') > a."startedAt" + (e."durationMin" * INTERVAL '1 minute') + INTERVAL '60 seconds'
+      RETURNING a."id"
+    )
+    INSERT INTO "Event" ("id", "attemptId", "type", "detail", "strike")
+    SELECT md5(random()::text || c."id"), c."id", 'auto_closed', 'time expired without submit; last autosave used', false FROM closed c
+    RETURNING "attemptId"`;
+  return rows.length;
 }
 
-/** Grade every submitted/disqualified attempt that has no score yet. */
-export async function gradeAllUngraded(examId: string) {
-  const todo = await db.attempt.findMany({ where: { examId, score: null, status: { in: ["submitted", "disqualified"] } }, select: { id: true } });
-  let ok = 0; const errors: string[] = [];
-  for (let i = 0; i < todo.length; i += 3) {
-    await Promise.all(todo.slice(i, i + 3).map(async (t) => { const r = await gradeAndSave(t.id); r.ok ? ok++ : errors.push(r.error); }));
+/**
+ * Grading is a background job, never something a student waits for. This claims an attempt (so two requests can
+ * never grade the same paper) and grades it. A claim older than 3 minutes counts as abandoned and can be retaken.
+ */
+export async function gradeIfUnclaimed(attemptId: string) {
+  const claimed = await db.$queryRaw<{ id: string }[]>`
+    UPDATE "Attempt" SET "gradeClaimedAt" = (NOW() AT TIME ZONE 'UTC')
+    WHERE "id" = ${attemptId} AND "score" IS NULL AND "status" IN ('submitted', 'disqualified')
+      AND ("gradeClaimedAt" IS NULL OR "gradeClaimedAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '3 minutes')
+    RETURNING "id"`;
+  if (!claimed.length) return { ok: false as const, error: "already being graded or already graded" };
+  return gradeAndSave(attemptId);
+}
+
+/** Grade up to `limit` ungraded papers of an exam, a couple at a time (keeps AI rate limits happy). */
+export async function gradePending(examId: string, limit = 6, parallel = 2) {
+  const todo = await db.attempt.findMany({
+    where: { examId, score: null, status: { in: ["submitted", "disqualified"] } },
+    orderBy: { submittedAt: "asc" }, take: limit, select: { id: true },
+  });
+  let ok = 0;
+  const errors: string[] = [];
+  for (let i = 0; i < todo.length; i += parallel) {
+    await Promise.all(todo.slice(i, i + parallel).map(async (t) => {
+      const r = await gradeIfUnclaimed(t.id);
+      if (r.ok) ok++; else if (!/already/.test(r.error)) errors.push(r.error);
+    }));
   }
   return { graded: ok, failed: errors.length, firstError: errors[0] };
+}
+
+/** Teacher pressed "Grade all ungraded": every pending paper, 3 at a time. */
+export async function gradeAllUngraded(examId: string) {
+  return gradePending(examId, 5000, 3);
 }

@@ -1,29 +1,32 @@
 import { z } from "zod";
-import { ok, fail, handle } from "@/lib/api";
+import { after } from "next/server";
+import { ok, handle } from "@/lib/api";
 import { db } from "@/lib/db";
-import { getStudent } from "@/lib/auth";
-import { deadlineOf, gradeAndSave } from "@/lib/attempts";
+import { loadAttempt } from "@/lib/studentAttempt";
+import { deadlineOf, gradeIfUnclaimed } from "@/lib/attempts";
 import { Question } from "@/lib/ai";
 
-export const maxDuration = 300;
+export const maxDuration = 300; // background grading continues after the response, within this limit
 
+/**
+ * Submitting is instant: the paper is saved and the student gets "Submitted" right away.
+ * AI grading then runs in the background (after the response), so 100 students finishing at the same
+ * moment never wait on - or overload - the AI. Papers that fail are retried by the teacher's results page.
+ */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const st = await getStudent();
-    if (!st) return fail("Session ended", 401);
-    const { id } = await params;
-    const a = await db.attempt.findUnique({ where: { id }, include: { exam: true } });
-    if (!a || a.studentId !== st.id) return fail("Not found", 404);
+    const { err, a } = await loadAttempt((await params).id);
+    if (err) return err;
     if (a.status !== "in_progress") return ok({ status: a.status });
     const late = Date.now() > deadlineOf(a.startedAt!, a.exam.durationMin) + 20_000;
     const body = z.object({ answers: z.record(z.string(), z.string().max(20000)).optional() }).parse(await req.json().catch(() => ({})));
-    const data: any = { status: "submitted", submittedAt: new Date() };
+    const data: { status: string; submittedAt: Date; answersJson?: string } = { status: "submitted", submittedAt: new Date() };
     if (body.answers && !late) { // after the deadline only the last autosaved answers count
       const ids = new Set((JSON.parse(a.questionsJson) as Question[]).map((q) => q.id));
       data.answersJson = JSON.stringify(Object.fromEntries(Object.entries(body.answers).filter(([k]) => ids.has(k))));
     }
-    await db.attempt.update({ where: { id }, data });
-    await gradeAndSave(id); // failure is recorded on the attempt; admin can re-grade
+    await db.attempt.update({ where: { id: a.id }, data });
+    after(() => gradeIfUnclaimed(a.id).catch((e) => console.error("background grading failed", e)));
     return ok({ status: "submitted" });
   } catch (e) { return handle(e); }
 }
