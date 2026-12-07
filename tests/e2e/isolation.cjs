@@ -30,8 +30,8 @@ const run = Date.now().toString(36);
 const csv = (rows) => new File([["id,name,email", ...rows].join("\n")], "class.csv", { type: "text/csv" });
 const upload = (c, rows, section = `Base-${run}`) => { const f = new FormData(); f.set("file", csv(rows)); if (section) f.set("section", section); return c.req("/api/admin/students/upload", { form: f }); };
 const ids = (r) => r.students.map((s) => s.studentId.replace(`-${run}`, "")).sort().join(",");
-const newExam = (c, title) => {
-  const f = new FormData(); f.set("title", title); f.set("pastedText", "Operating systems manage hardware. ".repeat(10));
+const newExam = (c, title, section = `Base-${run}`) => {
+  const f = new FormData(); f.set("title", title); if (section) f.set("section", section); f.set("pastedText", "Operating systems manage hardware. ".repeat(10));
   f.set("pattern", "5 MCQ x 2 marks ok"); f.set("criteria", "be fair please"); f.set("durationMin", "30"); f.set("totalMarks", "10");
   return c.req("/api/admin/exams", { form: f });
 };
@@ -90,16 +90,6 @@ const newExam = (c, title) => {
   ok("teacher cannot read the audit log", (await t1.req("/api/admin/audit")).status === 403);
   ok("anonymous caller is rejected", (await new Client().req("/api/admin/exams")).status === 401);
 
-  // --- exam ownership
-  const e1 = (await newExam(t1, "T1 Quiz")).id, e2 = (await newExam(t2, "T2 Quiz")).id;
-  const list = (await t1.req("/api/admin/exams")).exams.map((e) => e.title);
-  ok("teacher sees only their own exams", list.length === 1 && list[0] === "T1 Quiz", list.join());
-  for (const [what, path] of [["details", `/api/admin/exams/${e2}`], ["results", `/api/admin/exams/${e2}/results`], ["report data", `/api/admin/exams/${e2}/report-data`], ["enrollment", `/api/admin/exams/${e2}/enroll`]])
-    ok(`teacher cannot open another teacher's exam ${what}`, (await t1.req(path)).status === 404);
-  ok("teacher cannot publish another teacher's exam", (await t1.req(`/api/admin/exams/${e2}`, { method: "PATCH", json: { status: "published" } })).status === 404);
-  ok("teacher cannot delete another teacher's exam", (await t1.req(`/api/admin/exams/${e2}`, { method: "DELETE" })).status === 404);
-  ok("super admin sees both exams", (await sa.req("/api/admin/exams")).exams.filter((e) => /^T[12] Quiz$/.test(e.title)).length >= 2);
-
   // --- student lists
   const A = (n) => `A${n}-${run}`, Bs = (n) => `B${n}-${run}`;
   ok("teacher 1 uploads class A", (await upload(t1, [`${A(1)},Alice One,`, `${A(2)},Alice Two,`, `${A(3)},Alice Three,`])).created === 3);
@@ -112,6 +102,19 @@ const newExam = (c, title) => {
   ok("teacher cannot edit another teacher's student", (await t1.req(`/api/admin/students/${b1}`, { method: "PATCH", json: { name: "Hacked" } })).status === 404);
   ok("teacher cannot remove another teacher's student", (await t1.req(`/api/admin/students/${b1}`, { method: "DELETE" })).status === 404);
   ok("the student record is untouched", sql(`select name from "Student" where id='${b1}'`) === "Bob One");
+
+  // --- exams need a section that really exists on the teacher's own list
+  ok("an exam without a section is refused", (await newExam(t1, "No Section", "")).status === 400);
+  ok("an exam in a section the teacher does not have is refused", /no students in section/.test((await newExam(t1, "Wrong Section", "Nope-" + run)).error ?? ""));
+  // --- exam ownership
+  const e1 = (await newExam(t1, "T1 Quiz")).id, e2 = (await newExam(t2, "T2 Quiz")).id;
+  const list = (await t1.req("/api/admin/exams")).exams.map((e) => e.title);
+  ok("teacher sees only their own exams", list.length === 1 && list[0] === "T1 Quiz", list.join());
+  for (const [what, path] of [["details", `/api/admin/exams/${e2}`], ["results", `/api/admin/exams/${e2}/results`], ["report data", `/api/admin/exams/${e2}/report-data`], ["enrollment", `/api/admin/exams/${e2}/enroll`]])
+    ok(`teacher cannot open another teacher's exam ${what}`, (await t1.req(path)).status === 404);
+  ok("teacher cannot publish another teacher's exam", (await t1.req(`/api/admin/exams/${e2}`, { method: "PATCH", json: { status: "published" } })).status === 404);
+  ok("teacher cannot delete another teacher's exam", (await t1.req(`/api/admin/exams/${e2}`, { method: "DELETE" })).status === 404);
+  ok("super admin sees both exams", (await sa.req("/api/admin/exams")).exams.filter((e) => /^T[12] Quiz$/.test(e.title)).length >= 2);
 
   // --- guessing IDs
   let r = await t1.req("/api/admin/students", { json: { studentId: Bs(1), name: "Wrong Name", section: "Link" } });

@@ -5,7 +5,8 @@
  *   E2E_BASE=http://localhost:3100 DATABASE_URL=postgresql://... ADMIN_EMAIL=... ADMIN_PASSWORD=... \
  *   LOAD_STUDENTS=100 LOAD_SECONDS=60 node tests/load/live-exam.cjs
  *
- * It creates its own students and exam (unique per run). DATABASE_URL is only used to seed the papers directly
+ * It invites its own teacher account (the code is read from E2E_SERVER_LOG, the file the server's output goes to, which
+ * works when no SMTP is configured) and creates its own students and exam (unique per run). Super admins cannot run exams. DATABASE_URL is only used to seed the papers directly
  * (so the test does not depend on the AI). Run it against a TEST deployment, never against a live exam.
  */
 const { execSync } = require("node:child_process");
@@ -20,10 +21,11 @@ const HEARTBEAT_MS = Number(process.env.LOAD_HEARTBEAT_MS || 8000);
 const { ADMIN_EMAIL, ADMIN_PASSWORD, DATABASE_URL } = process.env;
 if (!ADMIN_EMAIL || !ADMIN_PASSWORD || !DATABASE_URL) { console.error("Set ADMIN_EMAIL, ADMIN_PASSWORD and DATABASE_URL"); process.exit(2); }
 
+const RUN_IP = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`; // own address per run, so repeated runs do not share rate limits
 class Client {
   jar = {};
   async req(p, { method, json, form, raw, headers: extra } = {}) {
-    const headers = { cookie: Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; "), ...extra };
+    const headers = { cookie: Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; "), "x-real-ip": RUN_IP, ...extra };
     if (json) headers["content-type"] = "application/json";
     const t0 = performance.now();
     const r = await fetch(BASE + p, { method: method ?? (json || form || raw ? "POST" : "GET"), headers, body: raw ?? form ?? (json ? JSON.stringify(json) : undefined) });
@@ -47,15 +49,27 @@ const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(9000, 
   if (!(await sa.req("/api/admin/login", { json: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).ok) { console.error("admin login failed"); process.exit(2); }
   await sa.req("/api/admin/settings", { method: "PUT", json: { emailEnabled: false } }); // ID-only login for the test
 
+  // a teacher account runs the exam
+  const LOG = process.env.E2E_SERVER_LOG;
+  if (!LOG) { console.error("Set E2E_SERVER_LOG to the file the server writes its output to"); process.exit(2); }
+  const tEmail = `load-${run}@diu.edu.bd`;
+  await sa.req("/api/admin/admins", { json: { email: tEmail, name: "Load Teacher" } });
+  await sleep(300);
+  const log = fs.readFileSync(LOG, "utf8"); const at = log.lastIndexOf(`to=${tEmail}`);
+  const code = at < 0 ? null : (log.slice(at).match(/code: ([A-Z2-9]{5}-[A-Z2-9]{5})/) || [])[1];
+  const teacher = new Client();
+  if (!code || !(await teacher.req("/api/admin/accept", { json: { email: tEmail, code, password: "Load-Teacher-Pass-2026" } })).ok) { console.error("could not create the test teacher"); process.exit(2); }
+  const section = `Load-${run}`;
+
   // --- setup: students, exam, enrollment, papers
   const rows = Array.from({ length: N }, (_, i) => `L${run}-${String(i + 1).padStart(3, "0")},Load Student ${i + 1},`);
-  let f = new FormData(); f.set("file", new File([["id,name,email", ...rows].join("\n")], "c.csv"));
-  await sa.req("/api/admin/students/upload", { form: f });
+  let f = new FormData(); f.set("file", new File([["id,name,email", ...rows].join("\n")], "c.csv")); f.set("section", section);
+  await teacher.req("/api/admin/students/upload", { form: f });
   f = new FormData();
-  for (const [k, v] of Object.entries({ title: `Load ${run}`, pastedText: "Operating systems manage hardware. ".repeat(10), pattern: "20 MCQ x 1 mark ok", criteria: "be fair please", durationMin: "60", totalMarks: "20", maxStrikes: "50", requireCamera: "true" })) f.set(k, v);
-  const examId = (await sa.req("/api/admin/exams", { form: f })).id;
-  await sa.req(`/api/admin/exams/${examId}/enroll`, { json: { mode: "ids", text: rows.map((r) => r.split(",")[0]).join(" ") } });
-  await sa.req(`/api/admin/exams/${examId}`, { method: "PATCH", json: { status: "published" } });
+  for (const [k, v] of Object.entries({ title: `Load ${run}`, section, pastedText: "Operating systems manage hardware. ".repeat(10), pattern: "20 MCQ x 1 mark ok", criteria: "be fair please", durationMin: "60", totalMarks: "20", maxStrikes: "50", requireCamera: "true" })) f.set(k, v);
+  const examId = (await teacher.req("/api/admin/exams", { form: f })).id;
+  await teacher.req(`/api/admin/exams/${examId}/enroll`, { json: { mode: "section", section } });
+  await teacher.req(`/api/admin/exams/${examId}`, { method: "PATCH", json: { status: "published" } });
   const qs = Array.from({ length: 20 }, (_, i) => ({ id: "q" + (i + 1), type: "mcq", text: `Question ${i + 1}: which option is correct?`, options: ["A", "B", "C", "D"], marks: 1, answerKey: "A", rubric: "exact" }));
   const file = path.join(os.tmpdir(), `load-${run}.sql`);
   fs.writeFileSync(file, `insert into "Attempt"(id,"examId","studentId","questionsJson","answersJson",status,"startedAt") select 'ld'||md5(s.id||'${run}'), '${examId}', s.id, $q$${JSON.stringify(qs)}$q$, '{}', 'in_progress', now() from "Student" s join "ExamStudent" es on es."studentId"=s.id where es."examId"='${examId}';`);
@@ -89,9 +103,9 @@ const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(9000, 
   await Promise.all(Array.from({ length: N }, (_, i) => student(i)));
 
   // --- teacher looks at the exam while/after students submit
-  record("teacher: results", await sa.req(`/api/admin/exams/${examId}/results`));
-  record("teacher: exam page", await sa.req(`/api/admin/exams/${examId}`));
-  record("teacher: report data", await sa.req(`/api/admin/exams/${examId}/report-data?photos=6`));
+  record("teacher: results", await teacher.req(`/api/admin/exams/${examId}/results`));
+  record("teacher: exam page", await teacher.req(`/api/admin/exams/${examId}`));
+  record("teacher: report data", await teacher.req(`/api/admin/exams/${examId}/report-data?photos=6`));
 
   console.log("\nendpoint".padEnd(22), "calls".padStart(6), "p50 ms".padStart(8), "p95 ms".padStart(8), "max ms".padStart(8), "errors".padStart(7));
   let totalErrors = 0, totalCalls = 0;

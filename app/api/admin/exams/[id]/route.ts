@@ -41,12 +41,19 @@ export async function PATCH(req: Request, { params }: Ctx) {
       autoDisqualify: z.boolean().optional(),
       requireCamera: z.boolean().optional(),
       durationMin: z.number().int().min(1).max(600).optional(),
-      section: z.string().max(80).nullable().optional(),
+      section: z.string().max(80).optional(),
       ownerId: z.string().optional(), // transfer to another teacher: super admins only
     }).parse(await req.json());
     const { ownerId, section, ...rest } = b;
     const data: Record<string, unknown> = { ...rest };
-    if (section !== undefined) data.section = cleanSection(section);
+    if (section !== undefined) {
+      const sec = cleanSection(section);
+      if (!sec) return fail("Choose a section");
+      const owner = (await examFor(g.admin, id))!.ownerId;
+      if (owner && !(await db.rosterEntry.findFirst({ where: { adminId: owner, section: sec }, select: { studentId: true } })))
+        return fail(`The exam's teacher has no students in section "${sec}"`);
+      data.section = sec;
+    }
     if (ownerId !== undefined) {
       if (g.admin.role !== "super") return fail("Only a super admin can transfer an exam to another teacher", 403);
       const to = await db.admin.findUnique({ where: { id: ownerId } });

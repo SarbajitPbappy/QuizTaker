@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     const fd = await req.formData();
     const b = z.object({
       title: z.string().min(1).max(200),
-      section: z.string().max(80).optional(),
+      section: z.string().max(80),
       pattern: z.string().min(10, "Describe the question pattern and marks distribution"),
       criteria: z.string().min(5, "Describe evaluation criteria"),
       durationMin: z.coerce.number().int().min(1).max(600),
@@ -41,6 +41,11 @@ export async function POST(req: Request) {
       autoDisqualify: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
       requireCamera: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
     }).parse(Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string")));
+    const section = cleanSection(b.section);
+    if (!section) return fail("Choose the section this exam is for");
+    // Must be one of the teacher's own sections (so enrolling works and labels never drift because of typos).
+    if (!(await db.rosterEntry.findFirst({ where: { adminId: g.admin.id, section }, select: { studentId: true } })))
+      return fail(`You have no students in section "${section}". Upload or add that class in the Students tab first, or choose one of your existing sections.`);
     let text = String(fd.get("pastedText") ?? "");
     for (const f of fd.getAll("files")) {
       if (f instanceof File && f.size) text += `\n\n=== ${f.name} ===\n` + (await extractText(f.name, Buffer.from(await f.arrayBuffer())));
@@ -48,7 +53,7 @@ export async function POST(req: Request) {
     text = text.trim();
     if (text.length < 200) return fail("Provide source material (slides/PDF/text) — extracted text is too short.");
     const truncated = text.length > MAX_SOURCE_CHARS;
-    const exam = await db.exam.create({ data: { ...b, section: cleanSection(b.section), sourceText: text.slice(0, MAX_SOURCE_CHARS), accessToken: randomToken(18), ownerId: g.admin.id } });
+    const exam = await db.exam.create({ data: { ...b, section, sourceText: text.slice(0, MAX_SOURCE_CHARS), accessToken: randomToken(18), ownerId: g.admin.id } });
     await audit(g.admin, "exam_created", exam.title);
     return ok({ id: exam.id, chars: Math.min(text.length, MAX_SOURCE_CHARS), truncated });
   } catch (e) { return handle(e); }
