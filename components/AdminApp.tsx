@@ -18,10 +18,13 @@ export default function AdminApp({ admin, prefill }: { admin: Me | null; prefill
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
   const [mode, setMode] = useState<"login" | "redeem" | "forgot">(prefill?.code ? "redeem" : "login");
+  const [linkHandled, setLinkHandled] = useState(false); // an emailed link is handled once, even if another admin is signed in here
   const [tab, setTab] = useState<"exams" | "students" | "teachers" | "settings" | "audit" | "account">("exams");
 
-  if (!me) return (
+  const showAuth = !me || (!!prefill?.code && !linkHandled);
+  if (showAuth) return (
     <div className="wrap" style={{ maxWidth: 440 }}>
+      {me && <div className="card" style={{ background: "#fff3bf" }}>You are signed in here as <b>{me.name}</b> ({me.email}). Accepting this link signs you in as the invited person instead. <button className="sec small" onClick={() => { window.history.replaceState(null, "", "/admin"); setLinkHandled(true); }}>Cancel and stay signed in</button></div>}
       {mode === "login" && (
         <form className="card" onSubmit={async (e) => { e.preventDefault(); setErr(""); const r = await api("/api/admin/login", { json: { email, password: pw } }); r.ok ? setMe(r.admin) : setErr(r.error); }}>
           <h1>Admin login</h1>
@@ -36,9 +39,10 @@ export default function AdminApp({ admin, prefill }: { admin: Me | null; prefill
         </form>
       )}
       {mode === "forgot" && <ForgotForm email={email} back={() => setMode("login")} haveCode={(em) => { setEmail(em); setMode("redeem"); }} />}
-      {mode === "redeem" && <RedeemForm prefill={prefill ?? { email, code: "" }} back={() => setMode("login")} done={(a) => setMe(a)} />}
+      {mode === "redeem" && <RedeemForm prefill={prefill ?? { email, code: "" }} back={() => (me ? setLinkHandled(true) : setMode("login"))} done={(a) => { setMe(a); setLinkHandled(true); }} />}
     </div>
   );
+  if (!me) return null;
   if (me.mustChange) return (
     <div className="wrap" style={{ maxWidth: 480 }}>
       <div className="card"><h1>Set a new password</h1><p className="muted">You are using a temporary password. Choose your own before continuing.</p>
@@ -94,6 +98,13 @@ function Teachers({ meId }: { meId: string }) {
     setBusy(false); report(r, `Invitation emailed to ${f.get("email")}. They open the link, choose their own password, and are in. The code works once and expires in 48 hours.`);
     if (r.ok) { form.reset(); load(); }
   }
+  async function remove(a: any) {
+    const typed = prompt(`Delete the teacher account ${a.name}?\n\nThis cannot be undone. A teacher who still has exams or students cannot be deleted until you move those to another teacher.\n\nType their email (${a.email}) to confirm:`);
+    if (typed === null) return;
+    const r = await api(`/api/admin/admins/${a.id}`, { method: "DELETE", json: { confirm: typed } });
+    if (r.ok) { setMsg(""); setGood(`${a.name} was deleted.`); } else { setGood(""); setMsg(r.error); }
+    load();
+  }
   async function patch(id: string, body: object, okText: string) { const r = await api(`/api/admin/admins/${id}`, { method: "PATCH", json: body }); report(r, okText); load(); }
   return (
     <>
@@ -107,7 +118,8 @@ function Teachers({ meId }: { meId: string }) {
               {a.active && (a.acceptedAt
                 ? <button className="sec small" onClick={() => confirm(`Email a password-reset code to ${a.email}? Their current password stops working until they use it.`) && patch(a.id, { sendCode: true }, `Reset code emailed to ${a.email}.`)}>Send password reset</button>
                 : <button className="sec small" onClick={() => patch(a.id, { sendCode: true }, `New invitation emailed to ${a.email}.`)}>Resend invitation</button>)}{" "}
-              <button className="sec small" onClick={() => patch(a.id, { role: a.role === "super" ? "teacher" : "super" }, "Role changed.")}>Make {a.role === "super" ? "teacher" : "super admin"}</button></>}</td></tr>)}
+              <button className="sec small" onClick={() => patch(a.id, { role: a.role === "super" ? "teacher" : "super" }, "Role changed.")}>Make {a.role === "super" ? "teacher" : "super admin"}</button>
+              {a.role === "teacher" && <>{" "}<button className="danger small" onClick={() => remove(a)}>Delete</button></>}</>}</td></tr>)}
         </tbody></table>
         {good && <div className="okmsg" style={{ marginTop: 10 }}>{good}</div>}
         {msg && <div className="err">{msg}</div>}
@@ -146,6 +158,11 @@ function Settings() {
   return (
     <>
       {warn.length > 0 && <div className="card" style={{ background: "#fff3bf" }}><h2>Server configuration</h2><ul style={{ margin: 0 }}>{warn.map((w, i) => <li key={i} style={{ color: w.level === "error" ? "#c92a2a" : undefined }}>{w.text}</li>)}</ul></div>}
+      {typeof window !== "undefined" && s.appUrl.replace(/\/+$/, "") !== window.location.origin && (
+        <div className="card" style={{ background: "#ffe3e3" }}><b>The saved public site address is {s.appUrl}, but you are on {window.location.origin}.</b>
+          <div className="muted">Links in student emails (exam links) and password-reset emails use the saved address. If it is wrong, those links will not work.</div>
+          <div style={{ marginTop: 8 }}><button onClick={() => save({ appUrl: window.location.origin })}>Use {window.location.origin}</button></div></div>
+      )}
       <div className="card">
         <h2>Email</h2>
         <label className="opt"><input type="checkbox" checked={s.emailEnabled} onChange={(e) => save({ emailEnabled: e.target.checked })} />
@@ -224,8 +241,23 @@ function Students({ isSuper }: { isSuper: boolean }) {
     const r = await api(`/api/admin/students/${s.id}`, { method: "PATCH", json: { section } }); setMsg(r.ok ? "Section changed" : r.error); refresh();
   }
   async function remove(s: any) {
-    if (!confirm(isSuper ? "Delete this student and their attempts from ALL exams?" : "Remove this student from your list and your exams?")) return;
+    if (isSuper) {
+      const typed = prompt(`Delete ${s.name} everywhere, with all their attempts, results and photos?\n\nThis cannot be undone. Type their student ID (${s.studentId}) to confirm:`);
+      if (typed === null) return;
+      const r = await api(`/api/admin/students/${s.id}`, { method: "DELETE", json: { confirm: typed } }); setMsg(r.ok ? `${s.name} was deleted.` : r.error); refresh();
+      return;
+    }
+    if (!confirm("Remove this student from your list and your exams? (Their past results are kept.)")) return;
     await api(`/api/admin/students/${s.id}`, { method: "DELETE" }); refresh();
+  }
+  async function deleteSection(adminId: string | undefined, section: string | null, teacher?: string) {
+    const label = section ?? "(no section)";
+    const typed = prompt(`Delete section ${label}${teacher ? ` of ${teacher}` : ""}?\n\nIts students are taken off the list. The students and their results are NOT deleted. It is refused while the section still has exams.\n\nType the section name (${label}) to confirm:`);
+    if (typed === null) return;
+    const r = await api("/api/admin/sections", { method: "DELETE", json: { adminId, section: section ?? "__none__", confirm: typed } });
+    setMsg(r.ok ? `Section ${label} deleted: ${r.removed} student(s) taken off the list.` : r.error);
+    if (r.ok) { setFilter(""); setView(null); }
+    refresh();
   }
   const pager = (
     <div className="row" style={{ marginTop: 10 }}><button className="sec small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="muted">Page {page} of {Math.max(1, Math.ceil(total / 50))}</span><button className="sec small" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</button></div>
@@ -255,7 +287,8 @@ function Students({ isSuper }: { isSuper: boolean }) {
               <table><thead><tr><th>Teacher</th><th>Section</th><th>Students</th><th>Exams</th><th /></tr></thead><tbody>
                 {shownSections.map((s) => <tr key={s.adminId + (s.section ?? "")}><td>{s.teacher}{s.teacherRole === "super" && <span className="pill warn" style={{ marginLeft: 6 }}>super admin's own list</span>}</td><td>{s.section ?? <span className="muted">(no section)</span>}</td><td>{s.students}</td><td>{s.exams}</td>
                   <td><button className="small" onClick={() => { setPage(1); setView({ adminId: s.adminId, section: s.section ?? NONE, teacher: s.teacher }); }}>Open</button>{" "}
-                    <button className="sec small" onClick={() => setMoving({ fromAdminId: s.adminId, fromSection: s.section, label: `${s.teacher} · ${s.section ?? "(no section)"}` })}>Move…</button></td></tr>)}
+                    <button className="sec small" onClick={() => setMoving({ fromAdminId: s.adminId, fromSection: s.section, label: `${s.teacher} · ${s.section ?? "(no section)"}` })}>Move…</button>{" "}
+                    <button className="danger small" onClick={() => deleteSection(s.adminId, s.section, s.teacher)}>Delete…</button></td></tr>)}
                 {unassigned > 0 && !teacherFilter && <tr><td><i>No teacher</i></td><td className="muted">(on nobody's list)</td><td>{unassigned}</td><td>—</td>
                   <td><button className="small" onClick={() => { setPage(1); setView({ unassigned: true, teacher: "No teacher" }); }}>Open</button>{" "}
                     <button className="sec small" onClick={() => setMoving({ fromAdminId: "unassigned", fromSection: null, label: "students on nobody's list" })}>Assign…</button></td></tr>}
@@ -303,6 +336,7 @@ function Students({ isSuper }: { isSuper: boolean }) {
           <option value="">All my sections</option>
           {sections.map((s) => <option key={s.section ?? NONE} value={s.section ?? NONE}>{s.section ?? "(no section)"} ({s.students})</option>)}
         </select>
+        {filter && <button className="danger small" onClick={() => deleteSection(undefined, filter === NONE ? null : filter)}>Delete this section…</button>}
         <input className="grow" placeholder="Search by ID, name or email" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
       </div>
       {rows(false)}{pager}
@@ -420,7 +454,12 @@ function ExamDetail({ id, back, isSuper }: { id: string; back: () => void; isSup
           {e.status !== "published" && <button disabled={busy} onClick={() => run("Publish", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { status: "published" } }))}>Publish (and email links)</button>}
           {e.status === "published" && <button className="sec" disabled={busy} onClick={() => run("Close", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { status: "closed" } }))}>Close exam</button>}
           <button className="sec" disabled={busy} onClick={() => run("Generate papers", () => api(`/api/admin/exams/${id}/generate`, { method: "POST", json: {} }))}>Generate unique papers for enrolled students</button>
-          <button className="danger" disabled={busy} onClick={() => confirm("Delete exam and all attempts?") && api(`/api/admin/exams/${id}`, { method: "DELETE" }).then(back)}>Delete</button>
+          <button className="danger" disabled={busy} onClick={async () => {
+            const typed = prompt(`Delete the exam "${e.title}" with ALL its papers, answers, results and webcam photos?\n\nThis cannot be undone. Type the exam's title to confirm:`);
+            if (typed === null) return;
+            const r = await api(`/api/admin/exams/${id}`, { method: "DELETE", json: { confirm: typed } });
+            if (r.ok) back(); else setMsg(r.error);
+          }}>Delete exam</button>
         </div>
         {msg && <div className="muted" style={{ marginTop: 10 }}>{msg}</div>}
       </div>
@@ -475,6 +514,8 @@ function AttemptView({ id, back, total }: { id: string; back: () => void; total:
           <button className="sec small" onClick={() => { const s = prompt("New total score:"); if (s !== null) act("override", { score: Number(s) }); }}>Override score</button>
           {a.status !== "disqualified" ? <button className="danger small" onClick={() => { const reason = prompt("Reason for disqualifying (shown in the report):"); if (reason !== null) act("disqualify", { reason }); }}>Disqualify</button> : <button className="sec small" onClick={() => act("reinstate")}>Reinstate</button>}
           <button className="sec small" onClick={() => confirm("Wipe answers and allow a retake of the same paper?") && act("reset")}>Allow retake</button>
+          {snaps.length > 0 && <button className="danger small" onClick={async () => { if (!confirm(`Delete this student's ${snaps.length} webcam photos? The attempt and result stay.`)) return; const r = await api(`/api/admin/attempts/${id}/snapshots`, { method: "DELETE" }); setMsg(r.ok ? `${r.deleted} photos deleted` : r.error); load(); }}>Delete photos</button>}
+          <button className="danger small" onClick={async () => { if (!confirm(`Delete ${a.name}'s whole attempt (answers, result, violations and photos)? This cannot be undone.`)) return; const r = await api(`/api/admin/attempts/${id}`, { method: "DELETE" }); if (r.ok) back(); else setMsg(r.error); }}>Delete attempt</button>
         </div>
         {msg && <div className="muted">{msg}</div>}
       </div>

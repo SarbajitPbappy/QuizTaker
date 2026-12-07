@@ -2,7 +2,6 @@ import { z } from "zod";
 import { guard, ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { getSettings } from "@/lib/settings";
 import { sendAdminInviteMail, sendAdminResetMail } from "@/lib/mail";
 import { issueToken, unusablePasswordHash } from "@/lib/adminTokens";
 
@@ -32,7 +31,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       const pending = !target.acceptedAt;
       if (!pending) Object.assign(data, { passwordHash: unusablePasswordHash(), tokenVersion: { increment: 1 }, mustChange: false });
       const { code, ttlHours } = await issueToken(target.id, pending ? "invite" : "reset");
-      const { appUrl } = await getSettings();
+      const appUrl = new URL(req.url).origin; // the address the super admin is on right now
       const link = `${appUrl}/admin?email=${encodeURIComponent(target.email)}&code=${encodeURIComponent(code)}`;
       const mail = pending ? await sendAdminInviteMail(target.email, target.name, g.admin.name, code, link, ttlHours) : await sendAdminResetMail(target.email, target.name, code, link, ttlHours);
       emailed = mail.ok; emailError = mail.ok ? undefined : mail.error;
@@ -40,5 +39,30 @@ export async function PATCH(req: Request, { params }: Ctx) {
     if (Object.keys(data).length) await db.admin.update({ where: { id }, data });
     await audit(g.admin, "admin_updated", target.email, JSON.stringify({ ...b, ...(emailed === false ? { emailFailed: true } : {}) }));
     return ok({ emailed, emailError });
+  } catch (e) { return handle(e); }
+}
+
+/**
+ * Delete a teacher account. Safe by design: a teacher who still owns exams or has students on their list cannot be
+ * deleted (hand those over first with Students -> Sections -> Move, or Transfer on the exam), so no data is orphaned.
+ * Only teachers can be deleted; the super admin must type the teacher's email to confirm.
+ */
+export async function DELETE(req: Request, { params }: Ctx) {
+  const g = await guard("super");
+  if (g.err) return g.err;
+  try {
+    const { id } = await params;
+    const { confirm } = z.object({ confirm: z.string() }).parse(await req.json().catch(() => ({})));
+    const target = await db.admin.findUnique({ where: { id } });
+    if (!target) return fail("Not found", 404);
+    if (target.id === g.admin.id) return fail("You cannot delete your own account");
+    if (target.role !== "teacher") return fail("Only teacher accounts can be deleted. Change a super admin to a teacher first if you really need to remove them.");
+    if (confirm.trim().toLowerCase() !== target.email) return fail("Type the teacher's email exactly to confirm the deletion");
+    const [exams, students] = await Promise.all([db.exam.count({ where: { ownerId: id } }), db.rosterEntry.count({ where: { adminId: id } })]);
+    if (exams || students)
+      return fail(`${target.name} still has ${exams} exam(s) and ${students} student(s). Move them to another teacher first (Students → Sections → Move…, or Transfer on each exam), then delete the account. Nothing is deleted until it is empty. You can also just disable the account.`, 409);
+    await db.admin.delete({ where: { id } });
+    await audit(g.admin, "admin_deleted", target.email);
+    return ok();
   } catch (e) { return handle(e); }
 }

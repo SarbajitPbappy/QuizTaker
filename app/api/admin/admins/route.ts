@@ -2,7 +2,6 @@ import { z } from "zod";
 import { guard, ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { getSettings } from "@/lib/settings";
 import { sendAdminInviteMail } from "@/lib/mail";
 import { issueToken, unusablePasswordHash } from "@/lib/adminTokens";
 
@@ -29,7 +28,8 @@ export async function POST(req: Request) {
     if (await db.admin.findUnique({ where: { email } })) return fail("An admin with this email already exists");
     const a = await db.admin.create({ data: { email, name: b.name, role: b.role, passwordHash: unusablePasswordHash(), invitedById: g.admin.id } });
     const { code, ttlHours } = await issueToken(a.id, "invite");
-    const { appUrl } = await getSettings();
+    // The address the super admin is using right now: always correct, unlike a configured setting that may be stale.
+    const appUrl = new URL(req.url).origin;
     const link = `${appUrl}/admin?email=${encodeURIComponent(email)}&code=${encodeURIComponent(code)}`;
     const mail = await sendAdminInviteMail(email, b.name, g.admin.name, code, link, ttlHours);
     await audit(g.admin, "admin_invited", email, `role=${b.role}${mail.ok ? "" : " (email failed)"}`);

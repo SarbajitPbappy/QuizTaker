@@ -45,12 +45,14 @@ export async function PATCH(req: Request, { params }: Ctx) {
  * Super admin: deletes the student everywhere (all attempts and photos).
  * Teacher: removes the student from their own list and from their own exams only; the student record stays for others.
  */
-export async function DELETE(_: Request, { params }: Ctx) {
+export async function DELETE(req: Request, { params }: Ctx) {
   const g = await guard();
   if (g.err) return g.err;
   const s = await visible(g.admin, (await params).id);
   if (!s) return fail("Not found", 404);
   if (g.admin.role === "super") {
+    const { confirm } = await req.json().catch(() => ({ confirm: "" }));
+    if (String(confirm ?? "").trim() !== s.studentId) return fail("Type the student's ID exactly to confirm: this deletes the student and all their attempts everywhere");
     await db.student.delete({ where: { id: s.id } });
     await audit(g.admin, "student_deleted", s.studentId);
     return ok();

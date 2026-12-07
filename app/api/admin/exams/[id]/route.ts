@@ -68,12 +68,16 @@ export async function PATCH(req: Request, { params }: Ctx) {
   } catch (e) { return handle(e); }
 }
 
-export async function DELETE(_: Request, { params }: Ctx) {
+/** Delete an exam with ALL its papers, answers, results and webcam photos. The exam's title must be typed to confirm. */
+export async function DELETE(req: Request, { params }: Ctx) {
   const g = await guard();
   if (g.err) return g.err;
   const x = await examFor(g.admin, (await params).id);
   if (!x) return fail("Exam not found", 404);
+  const { confirm } = await req.json().catch(() => ({ confirm: "" }));
+  if (String(confirm ?? "").trim() !== x.title) return fail("Type the exam's title exactly to confirm the deletion");
+  const attempts = await db.attempt.count({ where: { examId: x.id } });
   await db.exam.delete({ where: { id: x.id } });
-  await audit(g.admin, "exam_deleted", x.title);
-  return ok();
+  await audit(g.admin, "exam_deleted", x.title, `${attempts} attempt(s) deleted with it`);
+  return ok({ attemptsDeleted: attempts });
 }

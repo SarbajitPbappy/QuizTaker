@@ -1,5 +1,8 @@
-import { guard, ok } from "@/lib/api";
+import { z } from "zod";
+import { guard, ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { cleanSection } from "@/lib/access";
 
 /**
  * The sections overview: one row per (teacher, section) with how many students and exams it has.
@@ -28,4 +31,29 @@ export async function GET() {
     .map((r) => ({ ...r, teacher: nameOf.get(r.adminId)?.name ?? "(no owner)", teacherRole: nameOf.get(r.adminId)?.role ?? null }))
     .sort((a, b) => a.teacher.localeCompare(b.teacher) || (a.section ?? "").localeCompare(b.section ?? ""));
   return ok({ sections: list, unassigned });
+}
+
+/**
+ * Delete a section: its students are taken off that teacher's list. The students themselves, their attempts and results
+ * are NOT deleted (a student left on nobody's list shows up for the super admin under "No teacher").
+ * Refused while the section still has exams (delete or move the exams first). The section name must be typed to confirm.
+ * Teachers can delete their own sections; super admins any teacher's (pass adminId).
+ */
+export async function DELETE(req: Request) {
+  const g = await guard();
+  if (g.err) return g.err;
+  try {
+    const b = z.object({ adminId: z.string().optional(), section: z.string().max(80), confirm: z.string() }).parse(await req.json());
+    const adminId = g.admin.role === "super" ? b.adminId : g.admin.id;
+    if (!adminId) return fail("Choose whose section this is");
+    const section = b.section === "__none__" ? null : cleanSection(b.section);
+    if (b.section !== "__none__" && !section) return fail("Choose a section");
+    const label = section ?? "(no section)";
+    if (b.confirm.trim() !== label) return fail(`Type the section name exactly (${label}) to confirm`);
+    const exams = await db.exam.count({ where: { ownerId: adminId, section } });
+    if (exams) return fail(`Section ${label} still has ${exams} exam(s). Delete them or move the section first. Nothing was changed.`, 409);
+    const removed = await db.rosterEntry.deleteMany({ where: { adminId, section } });
+    await audit(g.admin, "section_deleted", `${adminId}:${label}`, `${removed.count} student(s) taken off the list`);
+    return ok({ removed: removed.count });
+  } catch (e) { return handle(e); }
 }

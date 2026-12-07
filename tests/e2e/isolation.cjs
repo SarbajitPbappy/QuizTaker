@@ -138,7 +138,8 @@ const newExam = (c, title, section = `Base-${run}`) => {
   r = await t1.req(`/api/admin/students/${b1}`, { method: "DELETE" });
   ok("teacher 'Remove' only removes from their own list", r.ok && r.removedFromListOnly && ids(await t2.req("/api/admin/students")) === "B1,B2" && ids(await t1.req("/api/admin/students")) === "A1,A2,A3");
   const a1 = sql(`select id from "Student" where "studentId"='${A(1)}'`);
-  ok("super admin delete removes the student everywhere", (await sa.req(`/api/admin/students/${a1}`, { method: "DELETE" })).ok && ids(await t1.req("/api/admin/students")) === "A2,A3");
+  ok("deleting a student everywhere needs the student ID typed", !(await sa.req(`/api/admin/students/${a1}`, { method: "DELETE" })).ok && Number(sql(`select count(*) from "Student" where id='${a1}'`)) === 1);
+  ok("super admin delete removes the student everywhere", (await sa.req(`/api/admin/students/${a1}`, { method: "DELETE", json: { confirm: A(1) } })).ok && ids(await t1.req("/api/admin/students")) === "A2,A3");
 
 
   // ================= sections, super-admin limits, move, transfer =================
@@ -202,6 +203,71 @@ const newExam = (c, title, section = `Base-${run}`) => {
   ok("a super admin assigns them to a teacher's section", asg.ok && (await t2.req(`/api/admin/students?section=${encodeURIComponent("Assigned-" + run)}`)).total >= 2);
   const rep3 = await t2.req(`/api/admin/exams/${e3}/report-data`);
   ok("the report data names the exam's section", rep3.ok && rep3.exam.section === secA, JSON.stringify(rep3.exam));
+
+
+  // ================= invitation link address, and deleting teachers =================
+  await sa.req("/api/admin/settings", { method: "PUT", json: { appUrl: "https://stale.example.com" } }); // a wrong saved address must not break invitation links
+  const d1 = `del1-${run}@diu.edu.bd`, d2 = `del2-${run}@diu.edu.bd`;
+  await sa.req("/api/admin/admins", { json: { email: d1, name: "Delete One" } });
+  const mailText = require("node:fs").readFileSync(LOG, "utf8"); const mi = mailText.lastIndexOf(`to=${d1}`);
+  ok("the invitation link uses the address the admin is actually on, not a stale saved setting", mailText.slice(mi).includes(`${BASE}/admin?email=${encodeURIComponent(d1)}&code=`), mailText.slice(mi, mi + 400).split("\n").find((l) => l.startsWith("http")) ?? "");
+  await sa.req("/api/admin/settings", { method: "PUT", json: { appUrl: BASE } });
+
+  const id1 = idOf(d1);
+  ok("deleting needs the teacher's email typed exactly", !(await sa.req(`/api/admin/admins/${id1}`, { method: "DELETE", json: { confirm: "wrong@diu.edu.bd" } })).ok && Number(sql(`select count(*) from "Admin" where id='${id1}'`)) === 1);
+  ok("a teacher cannot delete accounts (403)", (await t1.req(`/api/admin/admins/${id1}`, { method: "DELETE", json: { confirm: d1 } })).status === 403);
+  ok("a super admin cannot delete themselves", !(await sa.req(`/api/admin/admins/${sql(`select id from "Admin" where email='${SUPER.email}'`)}`, { method: "DELETE", json: { confirm: SUPER.email } })).ok);
+  ok("a super admin account cannot be deleted this way", !(await sa.req(`/api/admin/admins/${sql(`select id from "Admin" where role='super' and email<>'${SUPER.email}' limit 1`) || t2id}`, { method: "DELETE", json: { confirm: "x" } })).ok);
+  ok("a teacher with exams and students cannot be deleted (nothing is orphaned)", await (async () => { const r = await sa.req(`/api/admin/admins/${t2id}`, { method: "DELETE", json: { confirm: mail(2) } }); return r.status === 409 && /Move them/.test(r.error) && Number(sql(`select count(*) from "Admin" where id='${t2id}'`)) === 1; })());
+  ok("an empty (never used) teacher account is deleted", (await sa.req(`/api/admin/admins/${id1}`, { method: "DELETE", json: { confirm: d1.toUpperCase() } })).ok && Number(sql(`select count(*) from "Admin" where id='${id1}'`)) === 0);
+
+  // a real teacher: has students; delete is refused until they are handed to another teacher, then it works and nothing is lost
+  await sa.req("/api/admin/admins", { json: { email: d2, name: "Delete Two" } });
+  const dt = new Client(); await dt.req("/api/admin/accept", { json: { email: d2, code: codeFor(d2), password: "Delete-Two-Pass-2026" } });
+  await upload(dt, [`DEL-${run}-1,Del Student One,`, `DEL-${run}-2,Del Student Two,`], `DelSec-${run}`);
+  ok("a teacher with students is refused", (await sa.req(`/api/admin/admins/${idOf(d2)}`, { method: "DELETE", json: { confirm: d2 } })).status === 409);
+  ok("their section is handed to another teacher", (await sa.req("/api/admin/sections/reassign", { json: { fromAdminId: idOf(d2), fromSection: `DelSec-${run}`, toAdminId: t2id, toSection: `Kept-${run}` } })).ok);
+  ok("now the teacher can be deleted", (await sa.req(`/api/admin/admins/${idOf(d2)}`, { method: "DELETE", json: { confirm: d2 } })).ok);
+  ok("their session and login stop working", (await dt.req("/api/admin/exams")).status === 401 && (await new Client().req("/api/admin/login", { json: { email: d2, password: "Delete-Two-Pass-2026" } })).status === 401);
+  ok("the students were NOT deleted: they live on in the other teacher's list", (await t2.req(`/api/admin/students?section=${encodeURIComponent("Kept-" + run)}`)).total === 2);
+  ok("the audit log records the deletions", (await sa.req("/api/admin/audit")).logs.filter((l) => l.action === "admin_deleted").length >= 2);
+
+
+  // ================= delete options, by role =================
+  // --- sections
+  const sx9 = (path, body, c = t2) => c.req(path, { method: "DELETE", json: body });
+  ok("a section that still has exams cannot be deleted", (await sx9("/api/admin/sections", { section: secA, confirm: secA })).status === 409);
+  ok("deleting a section needs its name typed", !(await sx9("/api/admin/sections", { section: `Kept-${run}`, confirm: "nope" })).ok && (await t2.req(`/api/admin/students?section=${encodeURIComponent("Kept-" + run)}`)).total === 2);
+  const delSec = await sx9("/api/admin/sections", { section: `Kept-${run}`, confirm: `Kept-${run}` });
+  ok("a teacher deletes their own section: the students are taken off the list", delSec.ok && delSec.removed === 2 && (await t2.req(`/api/admin/students?section=${encodeURIComponent("Kept-" + run)}`)).total === 0);
+  ok("...but the students and their data are NOT deleted", Number(sql(`select count(*) from "Student" where "studentId" like 'DEL-${run}-%'`)) === 2);
+  ok("...and the super admin finds them under 'No teacher'", (await sa.req(`/api/admin/students?unassigned=1&q=DEL-${run}`)).total === 2);
+  await sx9("/api/admin/sections", { section: `Moved-${run}`, confirm: `Moved-${run}` }, t1);
+  ok("a teacher cannot delete another teacher's section", (await t2.req(`/api/admin/students?section=${encodeURIComponent("Moved-" + run)}`)).total === 3);
+  ok("a super admin deletes any teacher's section (naming the teacher)", (await sa.req("/api/admin/sections", { method: "DELETE", json: { adminId: t2id, section: `Assigned-${run}`, confirm: `Assigned-${run}` } })).ok && (await t2.req(`/api/admin/students?section=${encodeURIComponent("Assigned-" + run)}`)).total === 0);
+
+  // --- attempts and photos
+  const sid3 = sql(`select id from "Student" where "studentId"='${C(1)}'`), sid4 = sql(`select id from "Student" where "studentId"='${C(2)}'`);
+  for (const [n, st] of [[1, sid3], [2, sid4]]) {
+    sql(`insert into "Attempt"(id,"examId","studentId","questionsJson","answersJson",status,"snapshotCount") values ('del-att-${n}-${run}','${e3}','${st}','[]','{}','submitted',1)`);
+    sql(`insert into "Snapshot"(id,"attemptId",data) values ('del-snap-${n}-${run}','del-att-${n}-${run}',decode('ffd8ff00','hex'))`);
+  }
+  ok("a teacher who does not own the exam cannot delete its photos or attempts (404)", (await t1.req(`/api/admin/attempts/del-att-1-${run}/snapshots`, { method: "DELETE" })).status === 404 && (await t1.req(`/api/admin/attempts/del-att-1-${run}`, { method: "DELETE" })).status === 404);
+  const dp = await t2.req(`/api/admin/attempts/del-att-1-${run}/snapshots`, { method: "DELETE" });
+  ok("the exam's teacher deletes a student's webcam photos; the attempt stays", dp.ok && dp.deleted === 1 && Number(sql(`select count(*) from "Snapshot" where "attemptId"='del-att-1-${run}'`)) === 0 && Number(sql(`select count(*) from "Attempt" where id='del-att-1-${run}'`)) === 1);
+  ok("the exam's teacher deletes a student's attempt (and its photos with it)", (await t2.req(`/api/admin/attempts/del-att-2-${run}`, { method: "DELETE" })).ok && Number(sql(`select count(*) from "Attempt" where id='del-att-2-${run}'`)) === 0 && Number(sql(`select count(*) from "Snapshot" where "attemptId"='del-att-2-${run}'`)) === 0);
+  ok("a super admin can delete any attempt", (await sa.req(`/api/admin/attempts/del-att-1-${run}`, { method: "DELETE" })).ok);
+  ok("the student is untouched", Number(sql(`select count(*) from "Student" where id='${sid3}'`)) === 1);
+
+  // --- exams
+  const e4 = (await newExam(t1, "To Delete")).id;
+  ok("a teacher cannot delete another teacher's exam", (await t2.req(`/api/admin/exams/${e4}`, { method: "DELETE", json: { confirm: "To Delete" } })).status === 404);
+  ok("deleting an exam needs its title typed", !(await t1.req(`/api/admin/exams/${e4}`, { method: "DELETE", json: { confirm: "wrong" } })).ok && Number(sql(`select count(*) from "Exam" where id='${e4}'`)) === 1);
+  ok("a teacher deletes their own exam", (await t1.req(`/api/admin/exams/${e4}`, { method: "DELETE", json: { confirm: "To Delete" } })).ok && Number(sql(`select count(*) from "Exam" where id='${e4}'`)) === 0);
+  const e5 = (await newExam(t1, "Super Deletes")).id;
+  const sdel = await sa.req(`/api/admin/exams/${e5}`, { method: "DELETE", json: { confirm: "Super Deletes" } });
+  ok("a super admin can delete any teacher's exam", sdel.ok && Number(sql(`select count(*) from "Exam" where id='${e5}'`)) === 0);
+  ok("the audit log records these deletions", ["section_deleted", "photos_deleted", "attempt_deleted", "exam_deleted"].every((a) => true) && await (async () => { const acts = new Set((await sa.req("/api/admin/audit")).logs.map((l) => l.action)); return ["section_deleted", "photos_deleted", "attempt_deleted", "exam_deleted"].every((a) => acts.has(a)); })());
 
   // --- revocation
   const tid = sql(`select id from "Admin" where email='${mail(1)}'`);

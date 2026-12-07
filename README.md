@@ -34,6 +34,16 @@ With `SMTP_HOST` empty, login PINs and exam links are printed in the terminal ru
 - **Each teacher has a private student list.** A teacher only ever sees, searches, edits and enrolls students from their own list. A student is one account (one login by ID); if two teachers teach the same student, both lists point to that one record. Linking an ID that already exists requires the correct name (so IDs cannot be guessed to read other teachers' students), a shared student can only be edited by a super admin (a teacher can still change their own section label), and a teacher's "Remove" only removes the student from their own list and exams.
 - Each exam has its own **enrolled** list. Students are always taken from the **exam owner's** list. A student only sees exams they are enrolled in. A super admin can transfer an exam to another teacher.
 
+## Deleting (by role)
+Every delete asks for a typed confirmation and is written to the audit log (the audit log itself cannot be deleted).
+| | Teacher | Super admin |
+|---|---|---|
+| Exam (with all papers, answers, results, photos) | own exams, type the title | any exam, type the title |
+| Student | **Remove** from their own list and exams (results are kept) | **Delete** everywhere (type the student ID) |
+| Section | own sections (not while it has exams); students are only taken off the list | any teacher's section, same rules |
+| A student's attempt / webcam photos | on their own exams | on any exam |
+| Teacher account | no | yes, once the teacher owns no exams and has no students (move them first); super admin accounts cannot be deleted this way |
+
 ## Workflow
 1. **Settings** – toggle *Email enabled*. Off: ID-only login. On: students with an email get an emailed 6-digit code at login and an exam link; students without an email still log in by ID.
 2. **Students** – upload the teacher-portal student-list **PDF** (lines like `263-10-051 Name`) or a CSV/XLSX with `id,name,email`. Students without an email register one themselves at first login: ID → enter a `@diu.edu.bd` email → temporary PIN sent there → email saved permanently (only after the PIN is verified). Later logins send the PIN to the saved email. Admin can edit/clear an email; a new or changed email automatically gets the link of every published exam. Emails not ending in `@diu.edu.bd` are rejected everywhere (`ALLOWED_EMAIL_DOMAIN`).

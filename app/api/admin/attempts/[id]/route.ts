@@ -61,3 +61,14 @@ export async function POST(req: Request, { params }: Ctx) {
     return ok();
   } catch (e) { return handle(e); }
 }
+
+/** Delete one student's attempt (their paper, answers, result, events and photos). The student can then be given a fresh paper. */
+export async function DELETE(_: Request, { params }: Ctx) {
+  const g = await guard();
+  if (g.err) return g.err;
+  const a = await attemptFor(g.admin, (await params).id);
+  if (!a) return fail("Not found", 404);
+  await db.attempt.delete({ where: { id: a.id } });
+  await audit(g.admin, "attempt_deleted", a.student.studentId, a.exam.title);
+  return ok();
+}
