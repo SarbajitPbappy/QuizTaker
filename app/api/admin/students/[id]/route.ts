@@ -2,7 +2,7 @@ import { z } from "zod";
 import { guard, ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { onEmailChanged } from "@/lib/invites";
-import { isAllowedEmail, normEmail, EMAIL_RULE } from "@/lib/email";
+import { isValidEmail, normEmail, EMAIL_RULE } from "@/lib/email";
 import { audit } from "@/lib/audit";
 import { studentScope, sharedWithOtherTeacher, cleanSection } from "@/lib/access";
 
@@ -32,7 +32,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       return fail("This student is also on another teacher's list. Only a super admin can edit a shared student.", 403);
     const b = z.object({ name: z.string().min(1).optional(), email: z.string().nullable().optional() }).parse(await req.json());
     const email = b.email === undefined ? old.email : b.email ? normEmail(b.email) : null;
-    if (email && !isAllowedEmail(email)) return fail(EMAIL_RULE);
+    if (email && !isValidEmail(email)) return fail(EMAIL_RULE);
     if (email && (await db.student.findFirst({ where: { email, NOT: { id } } }))) return fail("That email is already registered");
     await db.student.update({ where: { id }, data: { name: b.name ?? old.name, email } });
     if (email && email !== old.email) await onEmailChanged(id); // new/changed email => exam link is sent there

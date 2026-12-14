@@ -168,7 +168,7 @@ function Settings() {
       <div className="card">
         <h2>Email</h2>
         <label className="opt"><input type="checkbox" checked={s.emailEnabled} onChange={(e) => save({ emailEnabled: e.target.checked })} />
-          <span><b>Email enabled</b> — sends exam links to students who have an email, and students must register a @diu.edu.bd email on first login and receive an emailed PIN at every login. When off, everyone logs in with ID only.</span></label>
+          <span><b>Email enabled</b> — sends exam links to students who have an email, and students must register an email (university or personal) on first login and receive an emailed PIN at every login. When off, everyone logs in with ID only.</span></label>
         <label>Sender address (all mail is sent from here)</label>
         <div className="row"><input className="grow" defaultValue={s.mailFrom} id="from" /><button onClick={() => save({ mailFrom: (document.getElementById("from") as HTMLInputElement).value })}>Save</button></div>
         <label>Public site URL (used in exam links)</label>
@@ -266,7 +266,7 @@ function Students({ isSuper }: { isSuper: boolean }) {
   );
   const rows = (showWhere: boolean) => (
     <table><thead><tr><th>ID</th><th>Name</th><th>Email</th>{showWhere && <th>Teacher</th>}<th>Section</th><th /></tr></thead><tbody>
-      {list.map((s) => <tr key={s.id + (s.adminId ?? "")}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}</td>{showWhere && <td>{s.teacher ?? "—"}</td>}<td>{s.section ?? <span className="muted">—</span>}</td>
+      {list.map((s) => <tr key={s.id + (s.adminId ?? "")}><td>{s.studentId}</td><td>{s.name}</td><td>{s.email ?? <span className="muted">—</span>}{s.personalEmail && <span className="pill warn" style={{ marginLeft: 6 }}>personal</span>}</td>{showWhere && <td>{s.teacher ?? "—"}</td>}<td>{s.section ?? <span className="muted">—</span>}</td>
         <td><button className="sec small" onClick={() => setEmail(s)}>Edit email</button>{" "}
           {!isSuper && <button className="sec small" onClick={() => setSection(s)}>Change section</button>}{" "}
           <button className="danger small" onClick={() => remove(s)}>{isSuper ? "Delete" : "Remove"}</button></td></tr>)}
@@ -318,7 +318,7 @@ function Students({ isSuper }: { isSuper: boolean }) {
   return (
     <div className="card">
       <h2>Your students ({total})</h2>
-      <p className="muted">Put every class in a <b>section</b> (for example <code>67 B</code>). Upload the teacher-portal student-list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional, must end with @diu.edu.bd or @s.diu.edu.bd). Students without an email register it themselves at first login.</p>
+      <p className="muted">Put every class in a <b>section</b> (for example <code>67 B</code>). Upload the teacher-portal student-list <b>PDF</b>, or a CSV/XLSX with columns <code>id, name, email</code> (email optional: university or personal). Students without an email register it themselves at first login.</p>
       <datalist id="mySections">{ownSections.map((s) => <option key={s} value={s} />)}</datalist>
       <form className="row" onSubmit={upload}>
         <input id="rosterFile" className="grow" type="file" accept=".pdf,.csv,.xlsx,.xls" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />

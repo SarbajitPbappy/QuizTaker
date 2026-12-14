@@ -331,6 +331,18 @@ const newExam = (c, title, section = `Base-${run}`) => {
   ok("the open attempt is closed at the closing time", sql(`select (a.status in ('submitted','graded') and a."submittedAt" = e."closesAt") from "Attempt" a join "Exam" e on e.id=a."examId" where a.id='sch-att-${run}'`) === "t");
   await sa.req("/api/admin/settings", { method: "PUT", json: { emailEnabled: true } });
 
+  // --- a student without a university address registers a personal one
+  sql(`insert into "Student"(id,"studentId",name) values ('per-${run}','PER-${run}','Per Sonal')`);
+  const gmail = `per-${run}@gmail.com`;
+  const register = (email) => new Client().req("/api/student/login", { json: { studentId: `PER-${run}`, email } });
+  ok("two addresses in one field are refused", !(await register(`${gmail},other@gmail.com`)).ok);
+  const sent = await register(gmail);
+  ok("a personal email gets a PIN", sent.ok && sent.otpRequired, sent.error);
+  const pin = (require("node:fs").readFileSync(LOG, "utf8").split(`to=${gmail}`).pop().match(/\b\d{6}\b/) || [])[0];
+  ok("the PIN verifies and the personal email is saved", (await new Client().req("/api/student/verify", { json: { studentId: `PER-${run}`, code: pin } })).ok && sql(`select email from "Student" where id='per-${run}'`) === gmail);
+  const listed = (await sa.req(`/api/admin/students?unassigned=1&q=PER-${run}`)).students[0];
+  ok("the list marks it as personal", listed && listed.personalEmail === true);
+
   // --- revocation
   const tid = sql(`select id from "Admin" where email='${mail(1)}'`);
   ok("super admin disables a teacher", (await sa.req(`/api/admin/admins/${tid}`, { method: "PATCH", json: { active: false } })).ok);

@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { db } from "./db";
 import { onEmailChanged } from "./invites";
-import { isAllowedEmail, normEmail, EMAIL_RULE } from "./email";
+import { isValidEmail, normEmail, EMAIL_RULE } from "./email";
 import { linkToRoster, sharedWithOtherTeacher, sameName } from "./access";
 
 
@@ -43,7 +43,7 @@ export function parseRoster(buf: Buffer): { rows: RosterRow[]; errors: string[] 
     const email = normEmail(pick(r, ["email", "emailaddress", "mail"]));
     if (!studentId || !name) return errors.push(`Row ${i + 2}: id and name are required`);
     if (seen.has(studentId)) return errors.push(`Row ${i + 2}: duplicate id ${studentId}`);
-    if (email && !isAllowedEmail(email)) return errors.push(`Row ${i + 2}: "${email}" rejected. ${EMAIL_RULE}`);
+    if (email && !isValidEmail(email)) return errors.push(`Row ${i + 2}: "${email}" rejected. ${EMAIL_RULE}`);
     seen.add(studentId);
     rows.push({ studentId, name, email: email || null });
   });

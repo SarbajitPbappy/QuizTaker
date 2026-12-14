@@ -2,12 +2,15 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { guard, ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
-import { isAllowedEmail, normEmail, EMAIL_RULE } from "@/lib/email";
+import { isValidEmail, isUniversityEmail, normEmail, EMAIL_RULE } from "@/lib/email";
 import { onEmailChanged } from "@/lib/invites";
 import { audit } from "@/lib/audit";
 import { linkToRoster, sameName, cleanSection } from "@/lib/access";
 
 const PAGE = 50;
+
+/** Flags addresses outside the university so the teacher can check that they really belong to the student. */
+const mark = <T extends { email: string | null }>(s: T) => ({ ...s, personalEmail: !!s.email && !isUniversityEmail(s.email) });
 
 /**
  * Students, one section at a time.
@@ -33,7 +36,7 @@ export async function GET(req: Request) {
       db.student.findMany({ where, orderBy: { studentId: "asc" }, skip: (page - 1) * PAGE, take: PAGE, select: { id: true, studentId: true, name: true, email: true } }),
       db.student.count({ where }),
     ]);
-    return ok({ students: rows.map((s) => ({ ...s, section: null, teacher: null, adminId: null })), total, page, pageSize: PAGE });
+    return ok({ students: rows.map((s) => ({ ...mark(s), section: null, teacher: null, adminId: null })), total, page, pageSize: PAGE });
   }
 
   const scope: Prisma.RosterEntryWhereInput =
@@ -48,7 +51,7 @@ export async function GET(req: Request) {
     }),
     db.rosterEntry.count({ where }),
   ]);
-  return ok({ students: rows.map((r) => ({ ...r.student, section: r.section, teacher: r.admin.name, adminId: r.adminId })), total, page, pageSize: PAGE });
+  return ok({ students: rows.map((r) => ({ ...mark(r.student), section: r.section, teacher: r.admin.name, adminId: r.adminId })), total, page, pageSize: PAGE });
 }
 
 /** Add a single student to the TEACHER's own list, in a section. (Super admins supervise; they do not keep class lists.) */
@@ -71,7 +74,7 @@ export async function POST(req: Request) {
       return ok({ id: existing.id, linked: true });
     }
     const email = b.email?.trim() ? normEmail(b.email) : null;
-    if (email && !isAllowedEmail(email)) return fail(EMAIL_RULE);
+    if (email && !isValidEmail(email)) return fail(EMAIL_RULE);
     if (email && (await db.student.findFirst({ where: { email } }))) return fail("That email is already registered");
     const s = await db.student.create({ data: { studentId: b.studentId, name: b.name, email } });
     await linkToRoster(g.admin.id, [s.id], section);

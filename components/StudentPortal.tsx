@@ -74,10 +74,10 @@ export default function StudentPortal({ token }: { token?: string }) {
       )}
       {step === "email" && (
         <form className="card" onSubmit={login}>
-          <h2>Register your university email</h2>
-          <p className="muted">First time here. Enter your <b>@diu.edu.bd</b> email. We will send a temporary PIN to confirm it; the email is then saved for future logins.</p>
+          <h2>Register your email</h2>
+          <p className="muted">First time here. Enter your university email (<b>@diu.edu.bd</b>). If you do not have one, use your personal email. We will send a temporary PIN to confirm it; the email is then saved for future logins.</p>
           <label htmlFor="em">Email</label>
-          <input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="yourname@diu.edu.bd" autoFocus required />
+          <input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="yourname@diu.edu.bd or personal email" autoFocus required />
           {err && <div className="err">{err}</div>}
           <div className="row" style={{ marginTop: 14 }}>
             <button disabled={busy}>{busy ? "Sending…" : "Send PIN"}</button>

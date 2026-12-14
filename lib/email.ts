@@ -1,11 +1,17 @@
-export const ALLOWED_EMAIL_DOMAIN = (process.env.ALLOWED_EMAIL_DOMAIN || "diu.edu.bd").toLowerCase();
+/** The university's domain. Students are asked for this address first, but any personal address works too. */
+export const UNIVERSITY_DOMAIN = (process.env.ALLOWED_EMAIL_DOMAIN || "diu.edu.bd").toLowerCase();
 
-/** Student emails must be on the university domain (diu.edu.bd) or one of its subdomains (e.g. s.diu.edu.bd). */
-export function isAllowedEmail(e: string): boolean {
-  const m = e.trim().toLowerCase().match(/^[^\s@]+@([^\s@]+)$/);
-  if (!m) return false;
-  const host = m[1];
-  return host === ALLOWED_EMAIL_DOMAIN || host.endsWith("." + ALLOWED_EMAIL_DOMAIN);
+/**
+ * Exactly one plain address. Spaces, commas, semicolons, quotes and angle brackets are refused, so a
+ * typed value can never turn into several recipients or a different one when the mail is sent.
+ */
+export function isValidEmail(e: string): boolean {
+  const v = e.trim().toLowerCase();
+  return v.length <= 254 && /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(v);
+}
+export function isUniversityEmail(e: string): boolean {
+  const host = e.trim().toLowerCase().split("@")[1] ?? "";
+  return host === UNIVERSITY_DOMAIN || host.endsWith("." + UNIVERSITY_DOMAIN);
 }
 export const normEmail = (e: string) => e.trim().toLowerCase();
-export const EMAIL_RULE = `Email must end with @${ALLOWED_EMAIL_DOMAIN} (or a subdomain such as @s.${ALLOWED_EMAIL_DOMAIN})`;
+export const EMAIL_RULE = "Enter one valid email address, for example name@gmail.com";

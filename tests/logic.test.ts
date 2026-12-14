@@ -1,15 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isAllowedEmail } from "../lib/email.ts";
+import { isValidEmail, isUniversityEmail } from "../lib/email.ts";
 import { hashPassword, verifyPassword, passwordProblem } from "../lib/password.ts";
 import { describeEvent, violationList, autoDqReason, manualDqReason } from "../lib/dq.ts";
 import { extractJson, normalizeMarks } from "../lib/ai.ts";
 import { cameraErrorMessage } from "../lib/camera.ts";
 import { deadlineOf, windowState, scheduleProblem, formatWhen } from "../lib/schedule.ts";
 
-test("email rule accepts DIU domains and rejects look-alikes", () => {
-  for (const ok of ["a@diu.edu.bd", "A.B@S.DIU.EDU.BD", "x15-1234@s.diu.edu.bd"]) assert.equal(isAllowedEmail(ok), true, ok);
-  for (const bad of ["a@gmail.com", "a@evildiu.edu.bd", "a@diu.edu.bd.evil.com", "@s.diu.edu.bd", "plain", "a b@diu.edu.bd"]) assert.equal(isAllowedEmail(bad), false, bad);
+test("student emails: university or personal, but always exactly one plain address", () => {
+  for (const ok of ["a@diu.edu.bd", "A.B@S.DIU.EDU.BD", "someone@gmail.com", "first.last+quiz@yahoo.co.uk"]) assert.equal(isValidEmail(ok), true, ok);
+  for (const bad of ["plain", "@gmail.com", "a@localhost", "a b@gmail.com", "a@gmail.com,b@gmail.com", "a@gmail.com;b@x.com", "Name <a@gmail.com>", "a@gmail.com\nBcc: x@y.com"]) assert.equal(isValidEmail(bad), false, bad);
+  for (const uni of ["a@diu.edu.bd", "x15-1234@s.diu.edu.bd"]) assert.equal(isUniversityEmail(uni), true, uni);
+  for (const other of ["a@gmail.com", "a@evildiu.edu.bd", "a@diu.edu.bd.evil.com"]) assert.equal(isUniversityEmail(other), false, other);
 });
 
 test("passwords hash, verify and follow the policy", () => {

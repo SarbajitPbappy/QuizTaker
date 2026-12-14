@@ -7,7 +7,7 @@ import { randomCode, hashOtp } from "@/lib/crypto";
 import { sendOtpMail } from "@/lib/mail";
 import { responsibleTeacherId } from "@/lib/mailTeacher";
 import { rateLimit, clientIp } from "@/lib/ratelimit";
-import { isAllowedEmail, normEmail, EMAIL_RULE } from "@/lib/email";
+import { isValidEmail, normEmail, EMAIL_RULE } from "@/lib/email";
 
 /**
  * Step 1: student ID.
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     if (!target) {
       if (!b.email) return ok({ needEmail: true });
       const email = normEmail(b.email);
-      if (!isAllowedEmail(email)) return fail(EMAIL_RULE);
+      if (!isValidEmail(email)) return fail(EMAIL_RULE);
       const taken = await db.student.findFirst({ where: { email, NOT: { id: st.id } } });
       if (taken) return fail("This email is already registered to another student.");
       target = email;
