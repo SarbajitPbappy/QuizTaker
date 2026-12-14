@@ -35,6 +35,8 @@ model Exam {
   criteria      String
   sourceText    String
   durationMin   Int       @default(60)
+  opensAt       DateTime? // students cannot start before this (UTC)
+  closesAt      DateTime? // no starts after this, and running attempts end then (UTC)
   totalMarks    Int       @default(100)
   maxStrikes    Int       @default(3)
   autoDisqualify Boolean  @default(false)

@@ -1,7 +1,7 @@
 import { ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { loadAttempt } from "@/lib/studentAttempt";
-import { deadlineOf } from "@/lib/attempts";
+import { deadlineOf } from "@/lib/schedule";
 import { IMG_MAX_BYTES, IMG_MIN_BYTES, IMG_PER_ATTEMPT, IMG_PER_QUESTION, isJpeg } from "@/lib/images";
 import type { Question } from "@/lib/ai";
 
@@ -14,7 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { err, a } = await loadAttempt((await params).id);
     if (err) return err;
     if (a.status !== "in_progress") return fail("This attempt is closed", 403);
-    if (Date.now() > deadlineOf(a.startedAt!, a.exam.durationMin) + 20_000) return fail("Time is up", 403);
+    if (Date.now() > deadlineOf(a.startedAt!, a.exam.durationMin, a.exam.closesAt) + 20_000) return fail("Time is up", 403);
     const q = new URL(req.url).searchParams.get("q") ?? "";
     const question = (JSON.parse(a.questionsJson) as Question[]).find((x) => x.id === q);
     if (!question || question.type !== "math") return fail("That question does not take photo answers", 400);

@@ -87,11 +87,11 @@ export async function sendOtpMail(to: string, name: string, code: string, opts: 
   );
 }
 
-export async function sendInviteMail(to: string, name: string, examTitle: string, link: string, opts: SendOpts = {}) {
+export async function sendInviteMail(to: string, name: string, examTitle: string, link: string, opts: SendOpts = {}, when = "") {
   return sendMail(
     to,
     `Exam link: ${examTitle}`,
-    `Hello ${name},\n\nYour exam "${examTitle}" is available here:\n${link}\n\nOpen the link and log in with your student ID. The link does not log you in by itself and cannot be used by anyone else.\n`,
+    `Hello ${name},\n\nYour exam "${examTitle}" is available here:\n${link}\n${when}\nOpen the link and log in with your student ID. The link does not log you in by itself and cannot be used by anyone else.\n`,
     "invite",
     opts,
   );

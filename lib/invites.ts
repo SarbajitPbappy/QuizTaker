@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { getSettings } from "./settings";
 import { sendInviteMail } from "./mail";
+import { formatWhen } from "./schedule";
 
 /**
  * Make sure every ENROLLED student with an email has an Invite row for the exam; reset ones whose email changed.
@@ -33,10 +34,12 @@ export async function sendPendingInvites(examId: string, onlyStudentId?: string)
     include: { student: true },
   });
   const link = `${settings.appUrl}/exam/${exam.accessToken}`;
+  const times = [exam.opensAt && `Opens: ${formatWhen(exam.opensAt)}`, exam.closesAt && `Closes: ${formatWhen(exam.closesAt)}`].filter(Boolean);
+  const when = times.length ? `\n${times.join("\n")}\n` : "";
   let sent = 0, failed = 0;
   for (let i = 0; i < invites.length; i += 5) {
     await Promise.all(invites.slice(i, i + 5).map(async (inv) => {
-      const r = await sendInviteMail(inv.email, inv.student.name, exam.title, link, { teacherId: exam.ownerId }); // sent as the exam's teacher
+      const r = await sendInviteMail(inv.email, inv.student.name, exam.title, link, { teacherId: exam.ownerId }, when); // sent as the exam's teacher
       await db.invite.update({
         where: { id: inv.id },
         data: r.ok ? { state: "sent", sentAt: new Date(), error: null } : { state: "failed", error: r.error },

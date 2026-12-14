@@ -1,7 +1,7 @@
 import { ok, fail } from "@/lib/api";
 import { db } from "@/lib/db";
 import { loadAttempt } from "@/lib/studentAttempt";
-import { deadlineOf } from "@/lib/attempts";
+import { deadlineOf } from "@/lib/schedule";
 
 type Ctx = { params: Promise<{ id: string; imgId: string }> };
 
@@ -20,7 +20,7 @@ export async function DELETE(_: Request, { params }: Ctx) {
   const { id, imgId } = await params;
   const { err, a } = await loadAttempt(id);
   if (err) return err;
-  if (a.status !== "in_progress" || Date.now() > deadlineOf(a.startedAt!, a.exam.durationMin) + 20_000) return fail("This attempt is closed", 403);
+  if (a.status !== "in_progress" || Date.now() > deadlineOf(a.startedAt!, a.exam.durationMin, a.exam.closesAt) + 20_000) return fail("This attempt is closed", 403);
   const res = await db.answerImage.deleteMany({ where: { id: imgId, attemptId: a.id } });
   if (res.count) await db.attempt.update({ where: { id: a.id }, data: { imageCount: { decrement: 1 } } });
   return ok({ deleted: res.count });

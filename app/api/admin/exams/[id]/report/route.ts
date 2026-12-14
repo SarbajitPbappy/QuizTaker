@@ -2,7 +2,8 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { guard, fail } from "@/lib/api";
 import { examFor } from "@/lib/access";
 import { db } from "@/lib/db";
-import { deadlineOf, sweepExpired } from "@/lib/attempts";
+import { sweepExpired } from "@/lib/attempts";
+import { deadlineOf } from "@/lib/schedule";
 
 const clean = (s: string) => s.replace(/[^\x20-\x7E]/g, "?"); // standard PDF fonts: Latin only
 
@@ -38,7 +39,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   header();
   attempts.forEach((a, i) => {
     if (y < M + 20) { page = doc.addPage([W, H]); y = H - M; header(); }
-    const onTime = a.submittedAt && a.startedAt ? a.submittedAt.getTime() <= deadlineOf(a.startedAt, exam.durationMin) + 20_000 : false;
+    const onTime = a.submittedAt && a.startedAt ? a.submittedAt.getTime() <= deadlineOf(a.startedAt, exam.durationMin, exam.closesAt) + 20_000 : false;
     const marks = a.score == null ? "not graded" : `${a.score} / ${exam.totalMarks}`;
     const flag = a.status === "disqualified" ? " (DQ)" : !onTime && a.status !== "in_progress" ? " (auto-closed)" : "";
     text(String(i + 1), cols[0], y); text(a.student.studentId, cols[1], y);

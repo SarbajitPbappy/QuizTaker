@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { ok, fail, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { loadAttempt } from "@/lib/studentAttempt";
-import { deadlineOf } from "@/lib/attempts";
+import { deadlineOf } from "@/lib/schedule";
 import { stripSecrets, Question } from "@/lib/ai";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -19,7 +19,7 @@ export async function GET(_: Request, { params }: Ctx) {
   const finished = ["submitted", "graded", "disqualified"].includes(a.status);
   if (!a.startedAt && !finished) return fail("Exam not started", 400);
   const images = await db.answerImage.findMany({ where: { attemptId: a.id }, orderBy: { createdAt: "asc" }, select: { id: true, questionId: true, source: true } });
-  const remainingSec = a.startedAt ? Math.max(0, Math.floor((deadlineOf(a.startedAt, a.exam.durationMin) - Date.now()) / 1000)) : 0;
+  const remainingSec = a.startedAt ? Math.max(0, Math.floor((deadlineOf(a.startedAt, a.exam.durationMin, a.exam.closesAt) - Date.now()) / 1000)) : 0;
   return ok({
     title: a.exam.title, status: a.status, remainingSec, strikes: a.strikes, maxStrikes: a.exam.maxStrikes,
     autoDisqualify: a.exam.autoDisqualify, requireCamera: a.exam.requireCamera, allowGallery: a.exam.allowGallery, images, student: a.student,
@@ -39,7 +39,7 @@ export async function PUT(req: Request, { params }: Ctx) {
     // Tell the page the real state (e.g. disqualified / submitted) instead of an error, so it can react immediately
     if (a.status !== "in_progress") return ok({ status: a.status, strikes: a.strikes, remainingSec: 0 });
     const now = Date.now();
-    const remaining = deadlineOf(a.startedAt!, a.exam.durationMin) - now;
+    const remaining = deadlineOf(a.startedAt!, a.exam.durationMin, a.exam.closesAt) - now;
     if (remaining < -20_000) return fail("Time is up", 403);
 
     const body = z.object({ answers: z.record(z.string(), z.string().max(20000)).optional() }).parse(await req.json().catch(() => ({})));

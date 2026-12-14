@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword, passwordProblem } from "../lib/password.t
 import { describeEvent, violationList, autoDqReason, manualDqReason } from "../lib/dq.ts";
 import { extractJson, normalizeMarks } from "../lib/ai.ts";
 import { cameraErrorMessage } from "../lib/camera.ts";
+import { deadlineOf, windowState, scheduleProblem, formatWhen } from "../lib/schedule.ts";
 
 test("email rule accepts DIU domains and rejects look-alikes", () => {
   for (const ok of ["a@diu.edu.bd", "A.B@S.DIU.EDU.BD", "x15-1234@s.diu.edu.bd"]) assert.equal(isAllowedEmail(ok), true, ok);
@@ -62,4 +63,21 @@ test("camera errors explain the fix", () => {
   assert.match(cameraErrorMessage({ name: "NotFoundError" }), /No camera/);
   assert.match(cameraErrorMessage({ name: "NotReadableError" }), /another app/);
   assert.match(cameraErrorMessage({ name: "NoCameraApi" }), /Chrome or Safari/);
+});
+
+test("exam schedule: window state, deadline and validation", () => {
+  const t = (h: number) => new Date(Date.UTC(2027, 0, 1, h));
+  const e = { opensAt: t(10), closesAt: t(12) };
+  assert.equal(windowState(e, t(9).getTime()), "upcoming");
+  assert.equal(windowState(e, t(10).getTime()), "open");
+  assert.equal(windowState(e, t(12).getTime()), "ended");
+  assert.equal(windowState({ opensAt: null, closesAt: null }), "open");
+  assert.equal(deadlineOf(t(10), 30, t(12)), t(10).getTime() + 30 * 60_000);
+  assert.equal(deadlineOf(t(11), 120, t(12)), t(12).getTime(), "a late start still ends at closing time");
+  assert.equal(deadlineOf(t(11), 120, null), t(13).getTime());
+  assert.equal(scheduleProblem(t(10), t(12), true, t(9).getTime()), null);
+  assert.match(scheduleProblem(t(12), t(10), true, t(9).getTime())!, /after the opening/);
+  assert.match(scheduleProblem(null, t(10), true, t(11).getTime())!, /past/);
+  assert.equal(scheduleProblem(null, t(10), false, t(11).getTime()), null, "an unchanged past closing time does not block other edits");
+  assert.match(formatWhen(t(4), "Asia/Dhaka"), /1 Jan 2027.*10:00/);
 });

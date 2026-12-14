@@ -3,7 +3,8 @@ import { after } from "next/server";
 import { ok, handle } from "@/lib/api";
 import { db } from "@/lib/db";
 import { loadAttempt } from "@/lib/studentAttempt";
-import { deadlineOf, gradeIfUnclaimed } from "@/lib/attempts";
+import { gradeIfUnclaimed } from "@/lib/attempts";
+import { deadlineOf } from "@/lib/schedule";
 import { Question } from "@/lib/ai";
 
 export const maxDuration = 300; // background grading continues after the response, within this limit
@@ -18,7 +19,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { err, a } = await loadAttempt((await params).id);
     if (err) return err;
     if (a.status !== "in_progress") return ok({ status: a.status });
-    const late = Date.now() > deadlineOf(a.startedAt!, a.exam.durationMin) + 20_000;
+    const late = Date.now() > deadlineOf(a.startedAt!, a.exam.durationMin, a.exam.closesAt) + 20_000;
     const body = z.object({ answers: z.record(z.string(), z.string().max(20000)).optional() }).parse(await req.json().catch(() => ({})));
     const data: { status: string; submittedAt: Date; answersJson?: string } = { status: "submitted", submittedAt: new Date() };
     if (body.answers && !late) { // after the deadline only the last autosaved answers count

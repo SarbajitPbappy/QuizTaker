@@ -5,6 +5,7 @@ import { extractText, MAX_SOURCE_CHARS } from "@/lib/extract";
 import { randomToken } from "@/lib/crypto";
 import { audit } from "@/lib/audit";
 import { cleanSection } from "@/lib/access";
+import { scheduleProblem } from "@/lib/schedule";
 
 /** Teachers see only their own exams; super admins see all (with the owner's name). */
 export async function GET(req: Request) {
@@ -17,7 +18,7 @@ export async function GET(req: Request) {
     where: g.admin.role === "super" ? filter : { ownerId: g.admin.id, ...filter },
     orderBy: { createdAt: "desc" },
     select: {
-      id: true, title: true, section: true, ownerId: true, status: true, durationMin: true, totalMarks: true, accessToken: true, maxStrikes: true, autoDisqualify: true, requireCamera: true,
+      id: true, title: true, section: true, ownerId: true, status: true, durationMin: true, opensAt: true, closesAt: true, totalMarks: true, accessToken: true, maxStrikes: true, autoDisqualify: true, requireCamera: true,
       owner: { select: { name: true, email: true } }, _count: { select: { attempts: true, enrollments: true } },
     },
   });
@@ -36,6 +37,8 @@ export async function POST(req: Request) {
       pattern: z.string().min(10, "Describe the question pattern and marks distribution"),
       criteria: z.string().min(5, "Describe evaluation criteria"),
       durationMin: z.coerce.number().int().min(1).max(600),
+      opensAt: z.union([z.literal(""), z.iso.datetime({ offset: true })]).optional().transform((v) => (v ? new Date(v) : null)),
+      closesAt: z.union([z.literal(""), z.iso.datetime({ offset: true })]).optional().transform((v) => (v ? new Date(v) : null)),
       totalMarks: z.coerce.number().int().min(1).max(1000),
       maxStrikes: z.coerce.number().int().min(1).max(50).default(3),
       autoDisqualify: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
@@ -44,6 +47,8 @@ export async function POST(req: Request) {
     }).parse(Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string")));
     const section = cleanSection(b.section);
     if (!section) return fail("Choose the section this exam is for");
+    const problem = scheduleProblem(b.opensAt, b.closesAt, true);
+    if (problem) return fail(problem);
     // Must be one of the teacher's own sections (so enrolling works and labels never drift because of typos).
     if (!(await db.rosterEntry.findFirst({ where: { adminId: g.admin.id, section }, select: { studentId: true } })))
       return fail(`You have no students in section "${section}". Upload or add that class in the Students tab first, or choose one of your existing sections.`);

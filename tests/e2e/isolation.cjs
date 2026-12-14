@@ -291,6 +291,46 @@ const newExam = (c, title, section = `Base-${run}`) => {
   ok("a super admin can delete any teacher's exam", sdel.ok && Number(sql(`select count(*) from "Exam" where id='${e5}'`)) === 0);
   ok("the audit log records these deletions", ["section_deleted", "photos_deleted", "attempt_deleted", "exam_deleted"].every((a) => true) && await (async () => { const acts = new Set((await sa.req("/api/admin/audit")).logs.map((l) => l.action)); return ["section_deleted", "photos_deleted", "attempt_deleted", "exam_deleted"].every((a) => acts.has(a)); })());
 
+  // --- schedule (date/time window)
+  const at = (min) => new Date(Date.now() + min * 60_000).toISOString();
+  const e6 = (await newExam(t1, "Scheduled")).id;
+  const patch = (body) => t1.req(`/api/admin/exams/${e6}`, { method: "PATCH", json: body });
+  ok("a closing time before the opening time is refused", !(await patch({ opensAt: at(120), closesAt: at(60) })).ok);
+  ok("a closing time in the past is refused", !(await patch({ closesAt: at(-5) })).ok);
+  ok("a time without a time zone is refused", !(await patch({ opensAt: "2030-01-01T10:00" })).ok);
+  ok("another teacher cannot change the schedule", (await t2.req(`/api/admin/exams/${e6}`, { method: "PATCH", json: { opensAt: at(60) } })).status === 404);
+  ok("the teacher sets the schedule", (await patch({ opensAt: at(60), closesAt: at(120) })).ok);
+  const read = (await t1.req(`/api/admin/exams/${e6}`)).exam;
+  ok("the schedule is returned to the teacher", read.opensAt && read.closesAt);
+  ok("changing one end keeps the other", (await patch({ closesAt: at(180) })).ok && (await t1.req(`/api/admin/exams/${e6}`)).exam.opensAt === read.opensAt);
+  ok("empty times remove the limits", (await patch({ opensAt: null, closesAt: null })).ok && (await t1.req(`/api/admin/exams/${e6}`)).exam.opensAt === null);
+
+  // what a student can do before, during and after the window (the paper is inserted directly: no AI needed)
+  ok("email is switched off for the student checks", (await sa.req("/api/admin/settings", { method: "PUT", json: { emailEnabled: false } })).ok);
+  sql(`insert into "Student"(id,"studentId",name) values ('sch-${run}','SCH-${run}','Sche Dule')`);
+  sql(`insert into "ExamStudent"("examId","studentId") values ('${e6}','sch-${run}')`);
+  sql(`insert into "Attempt"(id,"examId","studentId","questionsJson") values ('sch-att-${run}','${e6}','sch-${run}','[]')`);
+  sql(`update "Exam" set status='published' where id='${e6}'`);
+  const s1 = new Client(), start = () => s1.req(`/api/exam/${e6}/start`, { json: {} });
+  const myExam = async () => (await s1.req("/api/student/exams")).exams.find((x) => x.id === e6);
+  ok("the student logs in", (await s1.req("/api/student/login", { json: { studentId: `SCH-${run}` } })).ok);
+  await patch({ opensAt: at(60), closesAt: null });
+  const early = await start();
+  ok("a student cannot start before the opening time", early.status === 403 && /opens on/.test(early.error), early.error);
+  ok("the student sees it as upcoming", (await myExam()).window === "upcoming");
+  await patch({ opensAt: at(-1), closesAt: at(5) });
+  ok("inside the window the student starts", (await start()).ok);
+  const left = (await s1.req(`/api/attempt/sch-att-${run}`)).remainingSec;
+  ok("the closing time cuts a 30-minute attempt short", left > 200 && left <= 300, String(left));
+  sql(`update "Exam" set "closesAt" = (now() at time zone 'utc') - interval '2 minutes' where id='${e6}'`);
+  const late = await start();
+  ok("after closing the student cannot resume", late.status === 403 && /closed on/.test(late.error), late.error);
+  ok("...nor save answers", (await s1.req(`/api/attempt/sch-att-${run}`, { method: "PUT", json: {} })).status === 403);
+  ok("the student sees it as closed", (await myExam()).window === "ended");
+  await t1.req(`/api/admin/exams/${e6}/results`);
+  ok("the open attempt is closed at the closing time", sql(`select (a.status in ('submitted','graded') and a."submittedAt" = e."closesAt") from "Attempt" a join "Exam" e on e.id=a."examId" where a.id='sch-att-${run}'`) === "t");
+  await sa.req("/api/admin/settings", { method: "PUT", json: { emailEnabled: true } });
+
   // --- revocation
   const tid = sql(`select id from "Admin" where email='${mail(1)}'`);
   ok("super admin disables a teacher", (await sa.req(`/api/admin/admins/${tid}`, { method: "PATCH", json: { active: false } })).ok);

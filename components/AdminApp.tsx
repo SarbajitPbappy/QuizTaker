@@ -385,6 +385,7 @@ function Exams({ isSuper }: { isSuper: boolean }) {
   async function create(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setMsg("Extracting sources…");
     const fd = new FormData(e.currentTarget);
+    for (const k of ["opensAt", "closesAt"]) fd.set(k, toIso(String(fd.get(k) ?? "")));
     fd.set("autoDisqualify", String(fd.get("autoDisqualify") === "on"));
     fd.set("requireCamera", String(fd.get("requireCamera") === "on"));
     fd.set("allowGallery", String(fd.get("allowGallery") === "on"));
@@ -396,8 +397,8 @@ function Exams({ isSuper }: { isSuper: boolean }) {
     <>
       <div className="card"><div className="row" style={{ justifyContent: "space-between" }}><h2>{isSuper ? "All exams" : "Your exams"}</h2>
           <select value={secFilter} onChange={(e) => setSecFilter(e.target.value)} style={{ width: 220 }}><option value="">All sections</option>{sectionNames.map((n) => <option key={n} value={n}>{n}</option>)}<option value="__none__">(no section)</option></select></div>
-        <table><thead><tr><th>Title</th><th>Section</th>{isSuper && <th>Owner</th>}<th>Status</th><th>Time</th><th>Marks</th><th>Enrolled</th><th>Attempts</th><th /></tr></thead><tbody>
-          {list.map((x) => <tr key={x.id}><td>{x.title}</td><td>{x.section ?? <span className="muted">—</span>}</td>{isSuper && <td className="muted">{x.owner?.name ?? "—"}</td>}<td><span className={"pill " + (x.status === "published" ? "good" : "")}>{x.status}</span></td><td>{x.durationMin}m</td><td>{x.totalMarks}</td><td>{x._count.enrollments}</td><td>{x._count.attempts}</td><td><button className="small" onClick={() => setSel(x.id)}>Manage</button></td></tr>)}
+        <table><thead><tr><th>Title</th><th>Section</th>{isSuper && <th>Owner</th>}<th>Status</th><th>Schedule</th><th>Time</th><th>Marks</th><th>Enrolled</th><th>Attempts</th><th /></tr></thead><tbody>
+          {list.map((x) => <tr key={x.id}><td>{x.title}</td><td>{x.section ?? <span className="muted">—</span>}</td>{isSuper && <td className="muted">{x.owner?.name ?? "—"}</td>}<td><span className={"pill " + (x.status === "published" ? "good" : "")}>{x.status}</span></td><td className="muted"><Window opensAt={x.opensAt} closesAt={x.closesAt} /></td><td>{x.durationMin}m</td><td>{x.totalMarks}</td><td>{x._count.enrollments}</td><td>{x._count.attempts}</td><td><button className="small" onClick={() => setSel(x.id)}>Manage</button></td></tr>)}
         </tbody></table>
       </div>
       {isSuper ? <div className="card muted">Super admins supervise: teachers create and run exams. To run an exam yourself, invite a teacher account (Teachers tab). An existing exam can be handed to a teacher from its page ("Transfer to teacher").</div> : (
@@ -417,6 +418,11 @@ function Exams({ isSuper }: { isSuper: boolean }) {
           <div className="grow"><label>Total marks</label><input name="totalMarks" type="number" defaultValue={100} min={1} required /></div>
           <div className="grow"><label>Max violations</label><input name="maxStrikes" type="number" defaultValue={3} min={1} required /></div>
         </div>
+        <div className="row">
+          <div className="grow"><label htmlFor="opensAt">Opens at (optional)</label><input id="opensAt" name="opensAt" type="datetime-local" /></div>
+          <div className="grow"><label htmlFor="closesAt">Closes at (optional)</label><input id="closesAt" name="closesAt" type="datetime-local" /></div>
+        </div>
+        <p className="muted">{SCHEDULE_HELP}</p>
         <label className="opt"><input type="checkbox" name="allowGallery" />Allow gallery upload for handwritten (maths) answers. Leave unticked for the strictest setting: students can only use the live camera, which stops pre-prepared photos.</label>
         <p className="muted">Tip: to get handwritten maths questions, say so in the pattern, e.g. "3 maths questions (type math) worth 5 marks each: students photograph their written solution".</p>
         <label className="opt"><input type="checkbox" name="requireCamera" />Require webcam (optional: students must allow their camera; a photo every 30-50 s is saved for your review. Leave unticked for no camera at all.)</label>
@@ -455,6 +461,7 @@ function ExamDetail({ id, back, isSuper }: { id: string; back: () => void; isSup
           <label className="opt"><input type="checkbox" checked={!!e.allowGallery} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { allowGallery: ev.target.checked } }))} />Allow gallery upload for handwritten answers</label>
           <label className="opt"><input type="checkbox" checked={e.autoDisqualify} onChange={(ev) => run("Update", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { autoDisqualify: ev.target.checked } }))} />Auto-disqualify at max violations ({e.maxStrikes})</label>
         </div>
+        <ScheduleEditor key={`${e.opensAt}|${e.closesAt}`} opensAt={e.opensAt} closesAt={e.closesAt} busy={busy} save={(body) => run("Save schedule", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: body }))} />
         <p className="muted">Exam link (students still must log in): <code>{link}</code></p>
         <div className="row">
           {e.status !== "published" && <button disabled={busy} onClick={() => run("Publish", () => api(`/api/admin/exams/${id}`, { method: "PATCH", json: { status: "published" } }))}>Publish (and email links)</button>}
@@ -493,6 +500,37 @@ function ExamDetail({ id, back, isSuper }: { id: string; back: () => void; isSup
         </tbody></table>
       </div>
     </>
+  );
+}
+
+const SCHEDULE_HELP = "Times are in your device's time zone. Students cannot start before the opening time, and every attempt ends at the closing time even if it was started late. Leave empty for no limit. The exam must still be published.";
+// <input type="datetime-local"> holds local wall-clock time without a zone; the server only takes exact instants.
+const toIso = (local: string) => (local ? new Date(local).toISOString() : "");
+const toLocal = (iso: string | null) => { if (!iso) return ""; const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+const shortWhen = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+function Window({ opensAt, closesAt }: { opensAt: string | null; closesAt: string | null }) {
+  if (!opensAt && !closesAt) return <>—</>;
+  return <>{opensAt && <div>from {shortWhen(opensAt)}</div>}{closesAt && <div>until {shortWhen(closesAt)}{new Date(closesAt).getTime() <= Date.now() && " (ended)"}</div>}</>;
+}
+
+/** Set, change or remove the exam's date/time window. Only the fields that were edited are sent. */
+function ScheduleEditor({ opensAt, closesAt, busy, save }: { opensAt: string | null; closesAt: string | null; busy: boolean; save: (body: { opensAt?: string | null; closesAt?: string | null }) => void }) {
+  const [open, setOpen] = useState(toLocal(opensAt));
+  const [close, setClose] = useState(toLocal(closesAt));
+  const body = {
+    ...(open === toLocal(opensAt) ? {} : { opensAt: toIso(open) || null }),
+    ...(close === toLocal(closesAt) ? {} : { closesAt: toIso(close) || null }),
+  };
+  return (
+    <div style={{ margin: "8px 0" }}>
+      <div className="row">
+        <div className="grow"><label htmlFor="editOpens">Opens at</label><input id="editOpens" type="datetime-local" value={open} onChange={(e) => setOpen(e.target.value)} /></div>
+        <div className="grow"><label htmlFor="editCloses">Closes at</label><input id="editCloses" type="datetime-local" value={close} onChange={(e) => setClose(e.target.value)} /></div>
+        <button disabled={busy || Object.keys(body).length === 0} onClick={() => save(body)}>Save schedule</button>
+      </div>
+      <p className="muted">{SCHEDULE_HELP}</p>
+    </div>
   );
 }
 

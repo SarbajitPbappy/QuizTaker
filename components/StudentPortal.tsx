@@ -1,12 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 
-type ExamRow = { id: string; token: string; title: string; durationMin: number; totalMarks: number; attemptId: string | null; status: string };
+type ExamRow = { id: string; token: string; title: string; durationMin: number; totalMarks: number; opensAt: string | null; closesAt: string | null; window: "upcoming" | "open" | "ended"; opensInMs: number | null; attemptId: string | null; status: string };
 
 async function api(url: string, body?: object) {
   const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
   return { status: r.status, ...(await r.json().catch(() => ({ ok: false, error: "Server error" }))) };
 }
+
+const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 export default function StudentPortal({ token }: { token?: string }) {
   const [step, setStep] = useState<"loading" | "id" | "email" | "otp" | "home">("loading");
@@ -25,6 +27,13 @@ export default function StudentPortal({ token }: { token?: string }) {
     return false;
   }
   useEffect(() => { loadHome().then((ok) => !ok && setStep("id")); }, []);
+  // Refresh the list by itself the moment the next exam opens, so nobody has to reload the page.
+  useEffect(() => {
+    const waits = exams.filter((x) => x.window === "upcoming").map((x) => x.opensInMs!);
+    if (step !== "home" || !waits.length) return;
+    const t = setTimeout(loadHome, Math.min(Math.min(...waits) + 500, 3_600_000)); // re-check at least hourly
+    return () => clearTimeout(t);
+  }, [exams, step]);
 
   async function login(e: React.FormEvent) {
     e.preventDefault(); setErr(""); setBusy(true);
@@ -97,9 +106,13 @@ export default function StudentPortal({ token }: { token?: string }) {
             <div className="card" key={ex.id} style={ex.token === token ? { borderColor: "#3b5bdb", borderWidth: 2 } : undefined}>
               <h2>{ex.title}</h2>
               <div className="muted">{ex.durationMin} minutes · {ex.totalMarks} marks</div>
+              {ex.opensAt && <div className="muted">Opens: {when(ex.opensAt)}</div>}
+              {ex.closesAt && <div className="muted">Closes: {when(ex.closesAt)}</div>}
               <div style={{ marginTop: 12 }}>
                 {["submitted", "graded"].includes(ex.status) ? <span className="pill good">Submitted</span>
                   : ex.status === "disqualified" ? <span className="pill bad">Disqualified</span>
+                  : ex.window === "upcoming" ? <span className="pill warn">Not open yet</span>
+                  : ex.window === "ended" ? <span className="pill bad">Closed</span>
                   : <button disabled={busy} onClick={() => start(ex)}>{ex.status === "in_progress" ? "Resume exam" : "Start exam"}</button>}
               </div>
             </div>

@@ -15,10 +15,6 @@ export async function generateForStudent(examId: string, studentDbId: string) {
   }
 }
 
-export function deadlineOf(startedAt: Date, durationMin: number) {
-  return startedAt.getTime() + durationMin * 60_000;
-}
-
 export async function gradeAndSave(attemptId: string) {
   const a = await db.attempt.findUniqueOrThrow({ where: { id: attemptId }, include: { exam: true } });
   try {
@@ -43,10 +39,10 @@ export async function sweepExpired(examId: string) {
   const rows = await db.$queryRaw<{ attemptId: string }[]>`
     WITH closed AS (
       UPDATE "Attempt" a
-      SET "status" = 'submitted', "submittedAt" = a."startedAt" + (e."durationMin" * INTERVAL '1 minute')
+      SET "status" = 'submitted', "submittedAt" = LEAST(a."startedAt" + (e."durationMin" * INTERVAL '1 minute'), e."closesAt")
       FROM "Exam" e
       WHERE e."id" = a."examId" AND a."examId" = ${examId} AND a."status" = 'in_progress' AND a."startedAt" IS NOT NULL
-        AND (NOW() AT TIME ZONE 'UTC') > a."startedAt" + (e."durationMin" * INTERVAL '1 minute') + INTERVAL '60 seconds'
+        AND (NOW() AT TIME ZONE 'UTC') > LEAST(a."startedAt" + (e."durationMin" * INTERVAL '1 minute'), e."closesAt") + INTERVAL '60 seconds'
       RETURNING a."id"
     )
     INSERT INTO "Event" ("id", "attemptId", "type", "detail", "strike")
